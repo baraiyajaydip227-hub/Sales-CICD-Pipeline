@@ -1,32 +1,24 @@
 
-name: Qlik UAT Deployment
+name: Qlik DEV to UAT Deployment
 
 on:
   workflow_dispatch:
-    inputs:
-      build_run_id:
-        description: "Successful QVF Build Run ID"
-        required: true
-        type: string
-
-      artifact_name:
-        description: "QVF Artifact Name"
-        required: true
-        type: string
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
+
   deploy-uat:
-    name: Deploy QVF to UAT
+    name: Publish DEV Application to UAT
     runs-on: ubuntu-latest
 
+    # Approval is required before this job starts
     environment:
       name: UAT
 
     steps:
+
       - name: Checkout Repository
         uses: actions/checkout@v4
 
@@ -34,27 +26,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Download Existing QVF Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ inputs.artifact_name }}
-          run-id: ${{ inputs.build_run_id }}
-          github-token: ${{ github.token }}
-          path: dist
-
-      - name: Verify QVF Artifact
-        run: |
-          echo "Checking QVF Artifact..."
-
-          find dist -type f -name "*.qvf"
-
-          if ! find dist -type f -name "*.qvf" | grep -q .; then
-            echo "ERROR: QVF Artifact not found."
-            exit 1
-          fi
-
-          echo "QVF Artifact verified."
 
       - name: Configure Qlik API Key
         env:
@@ -75,18 +46,21 @@ jobs:
           print("Qlik API authentication successful.")
           PY
 
-      - name: Deploy QVF to UAT
-        id: deploy
+      - name: Publish DEV Application to UAT
+        id: publish
         env:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
-          TARGET_ENV: UAT
         run: |
-          python .github/generator/deploy_qvf.py
+          python .github/generator/publish_app.py
 
       - name: UAT Deployment Summary
         if: success()
         run: |
-          echo "UAT Deployment Successful."
+          echo "=================================="
+          echo "UAT Publishing Successful"
+          echo "=================================="
+          echo "Application: Sales_RAW_Ingestion"
+          echo "DEV App ID: ${{ steps.publish.outputs.dev_app_id }}"
+          echo "UAT App ID: ${{ steps.publish.outputs.uat_app_id }}"
+          echo "Action: ${{ steps.publish.outputs.action }}"
           echo "Environment: UAT"
-          echo "Application ID: ${{ steps.deploy.outputs.app_id }}"
-          echo "Artifact: ${{ inputs.artifact_name }}"
