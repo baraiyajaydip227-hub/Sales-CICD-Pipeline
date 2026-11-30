@@ -9,9 +9,9 @@ permissions:
 
 jobs:
 
-  # JOB 1: BUILD QVF
+  # JOB 1: BUILD QVF FROM DEV
   build-qvf:
-    name: Discover and Export QVF
+    name: Discover and Export QVF from DEV
     runs-on: ubuntu-latest
 
     outputs:
@@ -45,18 +45,20 @@ jobs:
           print("Qlik API authentication successful.")
           PY
 
-      - name: Discover Base Application
+      - name: Discover Base Application in DEV
         id: find_app
         env:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
+          SOURCE_ENV: DEV
         run: |
           python .github/scripts/get_base_app.py
 
-      - name: Export No-Data QVF
+      - name: Export No-Data QVF from DEV
         id: export_qvf
         env:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
           QLIK_APP_ID: ${{ steps.find_app.outputs.app_id }}
+          SOURCE_ENV: DEV
         run: |
           python .github/generator/export_qvf.py
 
@@ -71,11 +73,12 @@ jobs:
       - name: Build Summary
         run: |
           echo "QVF Build Successful."
+          echo "Source Environment: DEV"
           echo "Artifact uploaded successfully."
 
-  # JOB 2: DEPLOY TO DEV
-  deploy-dev:
-    name: Deploy QVF to DEV
+  # JOB 2: DEPLOY QVF FROM DEV TO SBX
+  deploy-sbx:
+    name: Deploy QVF to SBX
     runs-on: ubuntu-latest
     needs: build-qvf
 
@@ -113,17 +116,18 @@ jobs:
           print("Qlik API authentication successful.")
           PY
 
-      - name: Deploy QVF to DEV
+      - name: Deploy QVF to SBX
         id: deploy
         env:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
-          TARGET_ENV: DEV
+          TARGET_ENV: SBX
         run: |
           python .github/generator/deploy_qvf.py
 
-      - name: DEV Deployment Summary
+      - name: SBX Deployment Summary
         if: success()
         run: |
-          echo "DEV Deployment Successful."
-          echo "Environment: DEV"
+          echo "SBX Deployment Successful."
+          echo "Source Environment: DEV"
+          echo "Target Environment: SBX"
           echo "Application ID: ${{ steps.deploy.outputs.app_id }}"
