@@ -1,133 +1,154 @@
 
-name: Qlik No-Data QVF Build and Deploy
+import json
+import os
+import sys
+import urllib.request
+import urllib.error
+import urllib.parse
+from pathlib import Path
 
-on:
-  workflow_dispatch:
 
-permissions:
-  contents: read
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG_PATH = ROOT / ".github/config/pipeline_config.json"
 
-jobs:
 
-  # JOB 1: BUILD QVF FROM DEV
-  build-qvf:
-    name: Discover and Export QVF from DEV
-    runs-on: ubuntu-latest
+def load_config():
+    with open(CONFIG_PATH, encoding="utf-8") as file:
+        return json.load(file)
 
-    outputs:
-      app_id: ${{ steps.find_app.outputs.app_id }}
 
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+def get_qvf_file():
+    qvf_path = os.environ.get("QVF_PATH")
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+    if qvf_path:
+        path = Path(qvf_path)
+        if not path.is_absolute():
+            path = ROOT / path
+    else:
+        files = list((ROOT / "dist").glob("*.qvf"))
 
-      - name: Configure Qlik API Key
-        env:
-          QLIK_API_KEY: ${{ secrets.QLIK_API_KEY }}
-        run: |
-          python - <<'PY'
-          import os
-          import sys
+        if not files:
+            raise FileNotFoundError("No QVF artifact found.")
 
-          key = os.environ.get("QLIK_API_KEY")
+        path = max(files, key=lambda p: p.stat().st_mtime)
 
-          if not key:
-              sys.exit("QLIK_API_KEY is missing.")
+    if not path.exists() or path.suffix.lower() != ".qvf":
+        raise FileNotFoundError(f"Invalid QVF file: {path}")
 
-          with open(os.environ["GITHUB_ENV"], "a") as f:
-              f.write(f"QLIK_ACCESS_TOKEN={key}\n")
+    return path
 
-          print("Qlik API authentication successful.")
-          PY
 
-      - name: Discover Base Application in DEV
-        id: find_app
-        env:
-          QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
-          SOURCE_ENV: DEV
-        run: |
-          python .github/scripts/get_base_app.py
+def deploy_qvf():
 
-      - name: Export No-Data QVF from DEV
-        id: export_qvf
-        env:
-          QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
-          QLIK_APP_ID: ${{ steps.find_app.outputs.app_id }}
-          SOURCE_ENV: DEV
-        run: |
-          python .github/generator/export_qvf.py
+    config = load_config()
 
-      - name: Upload QVF Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Sales-QVF-Build-${{ github.run_number }}
-          path: ${{ steps.export_qvf.outputs.qvf_path }}
-          if-no-files-found: error
-          retention-days: 30
+    tenant = os.environ.get("QLIK_TENANT_URL", "").rstrip("/")
+    token = os.environ.get("QLIK_ACCESS_TOKEN")
 
-      - name: Build Summary
-        run: |
-          echo "QVF Build Successful."
-          echo "Source Environment: DEV"
-          echo "Artifact uploaded successfully."
+    target_env = os.environ.get("TARGET_ENV", "SBX").upper()
 
-  # JOB 2: DEPLOY QVF FROM DEV TO SBX
-  deploy-sbx:
-    name: Deploy QVF to SBX
-    runs-on: ubuntu-latest
-    needs: build-qvf
+    if not tenant or not token:
+        raise RuntimeError("Qlik credentials are missing.")
 
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+    environments = config.get("environments", [])
+    space_ids = config.get("space_ids", {})
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+    if target_env not in environments:
+        raise ValueError(f"Invalid environment: {target_env}")
 
-      - name: Download QVF Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: Sales-QVF-Build-${{ github.run_number }}
-          path: dist
+    space_id = space_ids.get(target_env)
 
-      - name: Configure Qlik API Key
-        env:
-          QLIK_API_KEY: ${{ secrets.QLIK_API_KEY }}
-        run: |
-          python - <<'PY'
-          import os
-          import sys
+    if not space_id:
+        raise ValueError(f"Space ID missing for {target_env}")
 
-          key = os.environ.get("QLIK_API_KEY")
+    app_name = config["project"]["base_app"]
+    qvf_file = get_qvf_file()
 
-          if not key:
-              sys.exit("QLIK_API_KEY is missing.")
+    print("=" * 55)
+    print("Starting Qlik QVF Deployment")
+    print("=" * 55)
 
-          with open(os.environ["GITHUB_ENV"], "a") as f:
-              f.write(f"QLIK_ACCESS_TOKEN={key}\n")
+    print(f"Application: {app_name}")
+    print(f"Target Environment: {target_env}")
+    print(f"Target Space ID: {space_id}")
+    print(f"Artifact: {qvf_file.name}")
+    print(f"Artifact Size: {qvf_file.stat().st_size} bytes")
 
-          print("Qlik API authentication successful.")
-          PY
+    params = urllib.parse.urlencode({
+        "spaceId": space_id,
+        "name": app_name,
+        "mode": "NEW"
+    })
 
-      - name: Deploy QVF to SBX
-        id: deploy
-        env:
-          QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
-          TARGET_ENV: SBX
-        run: |
-          python .github/generator/deploy_qvf.py
+    import_url = f"{tenant}/api/v1/apps/import?{params}"
 
-      - name: SBX Deployment Summary
-        if: success()
-        run: |
-          echo "SBX Deployment Successful."
-          echo "Source Environment: DEV"
-          echo "Target Environment: SBX"
-          echo "Application ID: ${{ steps.deploy.outputs.app_id }}"
+    with open(qvf_file, "rb") as file:
+        qvf_data = file.read()
+
+    request = urllib.request.Request(
+        import_url,
+        data=qvf_data,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/octet-stream",
+            "Accept": "application/json"
+        },
+        method="POST"
+    )
+
+    print("\nSending QVF to Qlik Cloud...")
+
+    try:
+        with urllib.request.urlopen(request, timeout=600) as response:
+            response_body = response.read().decode("utf-8")
+            result = json.loads(response_body)
+
+        attributes = result.get("attributes", {})
+
+        deployed_app_id = attributes.get("id")
+        deployed_app_name = attributes.get("name", app_name)
+
+        if not deployed_app_id:
+            raise RuntimeError(
+                f"Qlik did not return App ID: {result}"
+            )
+
+        print("\nDeployment Successful!")
+        print(f"Environment: {target_env}")
+        print(f"Application: {deployed_app_name}")
+        print(f"Application ID: {deployed_app_id}")
+        print(f"Space ID: {space_id}")
+
+        github_output = os.environ.get("GITHUB_OUTPUT")
+
+        if github_output:
+            with open(github_output, "a", encoding="utf-8") as file:
+                file.write(f"app_id={deployed_app_id}\n")
+                file.write(f"environment={target_env}\n")
+
+        print("\nQVF Deployment Completed.")
+
+    except urllib.error.HTTPError as error:
+        error_body = error.read().decode(
+            "utf-8", errors="replace"
+        )
+
+        print(f"HTTP Status: {error.code}")
+        print(f"Qlik API Error: {error_body}")
+
+        raise RuntimeError(
+            f"QVF deployment failed in {target_env}."
+        )
+
+    except urllib.error.URLError as error:
+        print(f"Connection Error: {error.reason}")
+
+        raise RuntimeError("Unable to connect to Qlik Cloud.")
+
+
+if __name__ == "__main__":
+    try:
+        deploy_qvf()
+    except Exception as error:
+        print(f"\nERROR: {error}")
+        sys.exit(1)
