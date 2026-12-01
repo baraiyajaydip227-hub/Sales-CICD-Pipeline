@@ -5,11 +5,9 @@ on:
   push:
     branches:
       - main
-
   pull_request:
     branches:
       - main
-
   workflow_dispatch:
 
 permissions:
@@ -17,7 +15,7 @@ permissions:
 
 jobs:
   validate:
-    name: Validate Qlik CI/CD Configuration
+    name: Validate Pipeline Configuration and Deployment Safety
     runs-on: ubuntu-latest
 
     steps:
@@ -29,25 +27,29 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install YAML Validator
+      - name: Install Dependencies
         run: |
-          python -m pip install PyYAML
+          python -m pip install --upgrade pip
+          pip install PyYAML
 
       - name: Validate Python Syntax
         run: |
-          python -m py_compile .github/scripts/validate_config.py
-          python -m py_compile .github/generator/export_qvf.py
-          python -m py_compile .github/generator/deploy_qvf.py
+          python -m py_compile \
+            .github/scripts/validate_config.py \
+            .github/scripts/get_base_app.py \
+            .github/scripts/get_space_apps.py \
+            .github/generator/export_qvf.py \
+            .github/generator/deploy_qvf.py
 
       - name: Validate JSON Configuration
         run: |
-          python -m json.tool .github/config/pipeline_config.json > /dev/null
+          python -m json.tool .github/config/pipeline_config.json
 
       - name: Validate Pipeline Configuration
         run: |
           python .github/scripts/validate_config.py
 
-      - name: Validate Workflow YAML Files
+      - name: Validate YAML Workflow Files
         run: |
           python - <<'PY'
           import yaml
@@ -61,60 +63,121 @@ jobs:
               raise SystemExit("No workflow YAML files found.")
 
           for file in files:
-              with file.open("r", encoding="utf-8") as f:
+              with open(file, encoding="utf-8") as f:
                   yaml.load(f, Loader=yaml.BaseLoader)
-              print(f"YAML VALID: {file}")
+
+              print(f"VALID YAML: {file}")
 
           print(f"\nValidated {len(files)} workflow files.")
           PY
 
-      - name: Validate Build Deploy Output Mapping
+      - name: Validate Deployment Environment Mapping
         run: |
           python - <<'PY'
           from pathlib import Path
 
-          path = Path(".github/workflows/qlik-build-deploy.yml")
-          content = path.read_text(encoding="utf-8")
+          workflow = Path(
+              ".github/workflows/qlik-build-deploy.yml"
+          ).read_text(encoding="utf-8")
 
           required = [
               "target_env: ${{ steps.validate_inputs.outputs.target_env }}",
               "TARGET_ENV: ${{ needs.build-qvf.outputs.target_env }}",
-              "name: ${{ needs.build-qvf.outputs.target_env }}"
+              "name: ${{ needs.build-qvf.outputs.target_env }}",
           ]
 
           for item in required:
-              if item not in content:
-                  raise SystemExit(f"Missing required mapping: {item}")
+              if item not in workflow:
+                  raise SystemExit(
+                      f"Missing environment mapping: {item}"
+                  )
 
-          print("Target environment output mapping validated.")
+          print("Deployment environment mapping validated.")
           PY
 
-      - name: Validate Approval Environments
+      - name: Validate Deployment Safety Rules
         run: |
           python - <<'PY'
           from pathlib import Path
 
-          content = Path(
+          file = Path(
+              ".github/generator/deploy_qvf.py"
+          )
+
+          code = file.read_text(encoding="utf-8")
+
+          required_checks = [
+              'ALLOWED_ENVIRONMENTS = {"SBX", "DEV", "UAT", "PROD"}',
+              'os.environ.get("TARGET_ENV", "").strip().upper()',
+              'if not target_env:',
+              'if target_env not in ALLOWED_ENVIRONMENTS:',
+              'if not target_space_id:',
+              'configured_space_id = space_ids.get(target_env)',
+              'if configured_space_id != target_space_id:',
+              'get_existing_apps(',
+              'if len(existing_apps) > 1:',
+              'delete_existing_app(',
+              'wait_for_app_deletion(',
+              'import_qvf(',
+          ]
+
+          missing = [
+              item for item in required_checks
+              if item not in code
+          ]
+
+          if missing:
+              print("Deployment safety validation FAILED.")
+
+              for item in missing:
+                  print(f"Missing check: {item}")
+
+              raise SystemExit(1)
+
+          if 'os.environ.get("TARGET_ENV", "CUSTOM")' in code:
+              raise SystemExit(
+                  "Unsafe CUSTOM environment fallback detected."
+              )
+
+          print("Deployment safety rules validated.")
+          print("TARGET_ENV is mandatory.")
+          print("Only SBX, DEV, UAT and PROD are allowed.")
+          print("Target Space ID must match configuration.")
+          print("Multiple matching apps stop deployment.")
+          print("Deletion verification is required before import.")
+          PY
+
+      - name: Validate GitHub Approval Environment Mapping
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          workflow = Path(
               ".github/workflows/qlik-build-deploy.yml"
           ).read_text(encoding="utf-8")
 
-          if "environment:" not in content:
-              raise SystemExit("GitHub Environment is not configured.")
+          required = [
+              "environment:",
+              "name: ${{ needs.build-qvf.outputs.target_env }}",
+          ]
 
-          if "name: ${{ needs.build-qvf.outputs.target_env }}" not in content:
-              raise SystemExit("Dynamic environment mapping is missing.")
+          for item in required:
+              if item not in workflow:
+                  raise SystemExit(
+                      f"Missing approval environment mapping: {item}"
+                  )
 
-          print("GitHub Environment approval gate mapping validated.")
+          print("GitHub environment approval mapping validated.")
           PY
 
       - name: Validation Summary
-        if: success()
         run: |
-          echo "=================================="
-          echo "QLIK CI/CD VALIDATION SUCCESSFUL"
-          echo "=================================="
-          echo "Python syntax: PASSED"
-          echo "JSON configuration: PASSED"
-          echo "Workflow YAML: PASSED"
-          echo "Environment mapping: PASSED"
-          echo "Approval gate mapping: PASSED"
+          echo "===================================="
+          echo "QLIK CI VALIDATION SUCCESSFUL"
+          echo "===================================="
+          echo "Python syntax: PASS"
+          echo "JSON configuration: PASS"
+          echo "YAML workflows: PASS"
+          echo "Environment mapping: PASS"
+          echo "Deployment safety rules: PASS"
+          echo "Approval environment mapping: PASS"
