@@ -124,13 +124,17 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
+
           files = list(Path("dist").glob("*.qvf"))
+
           if len(files) != 1:
               raise SystemExit(
                   f"Expected exactly one QVF file, found {len(files)}"
               )
+
           if files[0].stat().st_size == 0:
               raise SystemExit("QVF artifact is empty.")
+
           print(f"QVF artifact ready: {files[0].name}")
           PY
 
@@ -147,6 +151,10 @@ jobs:
     name: Deploy QVF to Target Space
     runs-on: ubuntu-latest
     needs: build-qvf
+
+    # GitHub Environment Approval Gate
+    environment:
+      name: ${{ needs.build-qvf.outputs.target_env }}
 
     steps:
       - name: Checkout Repository
@@ -167,13 +175,17 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
+
           files = list(Path("dist").glob("*.qvf"))
+
           if len(files) != 1:
               raise SystemExit(
                   f"Expected exactly one QVF file, found {len(files)}"
               )
+
           if files[0].stat().st_size == 0:
               raise SystemExit("Downloaded QVF is empty.")
+
           print(f"Artifact verified: {files[0].name}")
           PY
 
