@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import time
 import urllib.request
 import urllib.error
 import urllib.parse
@@ -66,13 +67,10 @@ def get_qvf_file():
 
         if not path.is_absolute():
             path = ROOT / path
-
     else:
-        qvf_directory = os.environ.get(
-            "QVF_DIRECTORY", "dist"
+        directory = Path(
+            os.environ.get("QVF_DIRECTORY", "dist")
         )
-
-        directory = Path(qvf_directory)
 
         if not directory.is_absolute():
             directory = ROOT / directory
@@ -112,7 +110,6 @@ def get_existing_apps(tenant, token, space_id, app_name):
     })
 
     next_url = f"{tenant}/api/v1/items?{params}"
-
     matching_apps = []
     visited_urls = set()
 
@@ -153,6 +150,27 @@ def get_existing_apps(tenant, token, space_id, app_name):
             next_url = next_link
 
     return matching_apps
+
+
+def delete_existing_app(tenant, token, app_id):
+    print("\nExisting application detected.")
+    print(f"Existing App ID: {app_id}")
+
+    print("Deleting existing application...")
+
+    delete_url = f"{tenant}/api/v1/apps/{app_id}"
+
+    api_request(
+        delete_url,
+        token,
+        method="DELETE"
+    )
+
+    print("Delete request completed.")
+
+    # Wait for Qlik Cloud to process deletion.
+    print("Waiting for deletion processing...")
+    time.sleep(10)
 
 
 def import_qvf(tenant, token, qvf_file, space_id, app_name):
@@ -219,37 +237,37 @@ def deploy_qvf():
 
     token = os.environ.get("QLIK_ACCESS_TOKEN")
 
+    target_env = os.environ.get(
+        "TARGET_ENV", "CUSTOM"
+    ).upper()
+
+    target_space_id = os.environ.get("TARGET_SPACE_ID")
+
     if not tenant or not token:
         raise RuntimeError(
             "Qlik tenant URL or API Key is missing."
         )
 
-    # Dynamic target selection
-    target_space_id = os.environ.get("TARGET_SPACE_ID")
-
-    # Backward compatibility with existing workflow
-    target_env = os.environ.get(
-        "TARGET_ENV", "DEV"
-    ).upper()
-
+    # Backward compatibility with configured environments.
     if not target_space_id:
-        space_ids = config.get("space_ids", {})
-        target_space_id = space_ids.get(target_env)
+        target_space_id = config.get(
+            "space_ids", {}
+        ).get(target_env)
 
     if not target_space_id:
         raise ValueError(
-            "TARGET_SPACE_ID is missing and no configured "
-            f"Space ID was found for {target_env}."
+            "TARGET_SPACE_ID is missing."
         )
 
-    # Dynamic application name
     app_name = os.environ.get("APP_NAME")
 
     if not app_name:
         app_name = config["project"]["base_app"]
 
     if not app_name.strip():
-        raise ValueError("Application name cannot be empty.")
+        raise ValueError(
+            "Application name cannot be empty."
+        )
 
     qvf_file = get_qvf_file()
 
@@ -263,7 +281,7 @@ def deploy_qvf():
     print(f"QVF Artifact: {qvf_file.name}")
     print(f"Artifact Size: {qvf_file.stat().st_size} bytes")
 
-    # STEP 1: Check for an existing application
+    # STEP 1: Find existing app in selected target Space.
     existing_apps = get_existing_apps(
         tenant,
         token,
@@ -274,25 +292,30 @@ def deploy_qvf():
     if len(existing_apps) > 1:
         raise RuntimeError(
             f"Multiple applications named '{app_name}' "
-            "were found in the target Space. "
+            "found in the selected target Space. "
             "Deployment stopped. No application was deleted."
         )
 
+    # STEP 2: Delete existing app, if found.
     if existing_apps:
-        existing_id = existing_apps[0]["id"]
+        old_app_id = existing_apps[0]["id"]
 
-        raise RuntimeError(
-            f"Application '{app_name}' already exists "
-            f"in target Space. Existing App ID: {existing_id}. "
-            "Deployment stopped to protect the existing application."
+        print(
+            f"\nExisting application found: {app_name}"
         )
 
-    print(
-        "\nNo existing application found. "
-        "A new application will be imported."
-    )
+        delete_existing_app(
+            tenant,
+            token,
+            old_app_id
+        )
+    else:
+        print(
+            "\nNo existing application found. "
+            "A new application will be created."
+        )
 
-    # STEP 2: Import QVF
+    # STEP 3: Import the new QVF artifact.
     deployed_app_id, deployed_app_name = import_qvf(
         tenant,
         token,
@@ -301,14 +324,14 @@ def deploy_qvf():
         app_name
     )
 
-    # STEP 3: Save GitHub Actions outputs
+    # STEP 4: Save GitHub Actions outputs.
     write_github_output(
         deployed_app_id,
         target_space_id,
         target_env
     )
 
-    # STEP 4: Deployment summary
+    # STEP 5: Deployment summary.
     print("\n" + "=" * 55)
     print("DEPLOYMENT SUCCESSFUL")
     print("=" * 55)
@@ -318,7 +341,7 @@ def deploy_qvf():
     print(f"Target Space ID: {target_space_id}")
     print(f"Artifact: {qvf_file.name}")
 
-    print("\nQVF deployment completed successfully.")
+    print("\nQVF replacement completed successfully.")
 
 
 if __name__ == "__main__":
