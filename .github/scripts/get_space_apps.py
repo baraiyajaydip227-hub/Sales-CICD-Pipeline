@@ -22,13 +22,8 @@ def api_request(url, token):
         method="GET"
     )
 
-    with urllib.request.urlopen(
-        request, timeout=120
-    ) as response:
-
-        return json.loads(
-            response.read().decode("utf-8")
-        )
+    with urllib.request.urlopen(request, timeout=120) as response:
+        return json.loads(response.read().decode("utf-8"))
 
 
 def get_paginated_data(url, token):
@@ -39,9 +34,7 @@ def get_paginated_data(url, token):
     while url:
 
         if url in visited_urls:
-            raise RuntimeError(
-                "Repeated pagination URL detected."
-            )
+            raise RuntimeError("Repeated pagination URL detected.")
 
         visited_urls.add(url)
 
@@ -56,16 +49,34 @@ def get_paginated_data(url, token):
         )
 
         if next_link and next_link.startswith("/"):
-            url = f"{os.environ['QLIK_TENANT_URL'].rstrip('/')}{next_link}"
+            url = (
+                os.environ["QLIK_TENANT_URL"].rstrip("/")
+                + next_link
+            )
         else:
             url = next_link
 
     return all_items
 
 
+def write_output(key, value):
+
+    github_output = os.environ.get("GITHUB_OUTPUT")
+
+    if not github_output:
+        return
+
+    delimiter = "GH_OUTPUT_DELIMITER"
+
+    with open(github_output, "a", encoding="utf-8") as file:
+        file.write(f"{key}<<{delimiter}\n")
+        file.write(json.dumps(value))
+        file.write(f"\n{delimiter}\n")
+
+
 def get_spaces(tenant, token):
 
-    print("\nFetching Qlik Shared Spaces...")
+    print("\nFetching Qlik Spaces...")
 
     params = urllib.parse.urlencode({
         "limit": 100
@@ -75,39 +86,55 @@ def get_spaces(tenant, token):
 
     items = get_paginated_data(url, token)
 
-    spaces = []
+    all_spaces = []
+    shared_spaces = []
 
     for item in items:
 
         space_id = item.get("id")
         space_name = item.get("name")
+        space_type = item.get("type", "")
 
         if not space_id or not space_name:
             continue
 
-        spaces.append({
+        space = {
             "id": space_id,
             "name": space_name,
-            "type": item.get("type", "")
-        })
+            "type": space_type
+        }
 
-    spaces.sort(key=lambda x: x["name"].lower())
+        all_spaces.append(space)
 
-    print(f"Total Spaces Found: {len(spaces)}")
+        if str(space_type).lower() == "shared":
+            shared_spaces.append(space)
 
-    for space in spaces:
+    shared_spaces.sort(key=lambda x: x["name"].lower())
+
+    print(f"Total Spaces Found: {len(all_spaces)}")
+    print(f"Shared Spaces Available: {len(shared_spaces)}")
+
+    for space in all_spaces:
         print(
             f"Space: {space['name']} | "
             f"ID: {space['id']} | "
             f"Type: {space['type']}"
         )
 
-    return spaces
+    print("\nAvailable Source/Target Shared Spaces:")
+
+    for space in shared_spaces:
+        print(
+            f"Space: {space['name']} | "
+            f"ID: {space['id']}"
+        )
+
+    return shared_spaces
 
 
 def get_apps(tenant, token, space_id):
 
-    print("\nFetching Applications from selected Space...")
+    print("\nFetching Applications from selected Shared Space...")
 
     params = urllib.parse.urlencode({
         "resourceType": "app",
@@ -119,11 +146,11 @@ def get_apps(tenant, token, space_id):
 
     items = get_paginated_data(url, token)
 
-    apps = []
+    apps_by_id = {}
 
     for item in items:
 
-        attributes = item.get("resourceAttributes", {})
+        attributes = item.get("resourceAttributes") or {}
 
         app_id = (
             attributes.get("id")
@@ -140,49 +167,34 @@ def get_apps(tenant, token, space_id):
             or item.get("spaceId")
         )
 
-        if (
-            app_id
-            and app_name
-            and item_space_id == space_id
-        ):
+        if not app_id or not app_name:
+            continue
 
-            apps.append({
-                "id": app_id,
-                "name": app_name,
-                "space_id": item_space_id
-            })
+        # Only apps belonging to the selected space
+        if item_space_id != space_id:
+            continue
 
-    apps.sort(key=lambda x: x["name"].lower())
+        apps_by_id[app_id] = {
+            "id": app_id,
+            "name": app_name,
+            "space_id": item_space_id
+        }
+
+    apps = sorted(
+        apps_by_id.values(),
+        key=lambda x: x["name"].lower()
+    )
 
     print(f"Total Applications Found: {len(apps)}")
 
     for app in apps:
         print(
             f"Application: {app['name']} | "
-            f"ID: {app['id']}"
+            f"ID: {app['id']} | "
+            f"Space ID: {app['space_id']}"
         )
 
     return apps
-
-
-def write_output(key, value):
-
-    github_output = os.environ.get("GITHUB_OUTPUT")
-
-    if not github_output:
-        return
-
-    delimiter = "GH_OUTPUT_DELIMITER"
-
-    with open(
-        github_output,
-        "a",
-        encoding="utf-8"
-    ) as file:
-
-        file.write(f"{key}<<{delimiter}\n")
-        file.write(json.dumps(value))
-        file.write(f"\n{delimiter}\n")
 
 
 def main():
@@ -206,26 +218,26 @@ def main():
     print("QLIK SPACE AND APPLICATION DISCOVERY")
     print("=" * 55)
 
-    # STEP 1: Fetch available Spaces
+    # STEP 1: Fetch Shared Spaces
 
-    spaces = get_spaces(tenant, token)
+    shared_spaces = get_spaces(tenant, token)
 
-    if not spaces:
+    if not shared_spaces:
         raise RuntimeError(
-            "No accessible Qlik Spaces found."
+            "No accessible Shared Spaces found."
         )
 
-    # STEP 2: Return Space list
+    # STEP 2: Return Shared Space list
 
-    write_output("spaces_json", spaces)
+    write_output("spaces_json", shared_spaces)
 
-    # STEP 3: Fetch Apps when Source Space is selected
+    # STEP 3: Validate selected Source Space
 
     if source_space_id:
 
         selected_space = next(
             (
-                space for space in spaces
+                space for space in shared_spaces
                 if space["id"] == source_space_id
             ),
             None
@@ -233,13 +245,16 @@ def main():
 
         if not selected_space:
             raise ValueError(
-                "Selected Source Space is not accessible."
+                "Invalid Source Space. "
+                "Select an accessible Shared Space only."
             )
 
         print(
             f"\nSelected Source Space: "
             f"{selected_space['name']}"
         )
+
+        # STEP 4: Fetch apps from selected Source Space only
 
         apps = get_apps(
             tenant,
