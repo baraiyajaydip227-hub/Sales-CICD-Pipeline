@@ -16,6 +16,8 @@ CONFIG_PATH = ROOT / ".github" / "config" / "pipeline_config.json"
 DELETE_WAIT_SECONDS = 120
 DELETE_POLL_INTERVAL = 5
 
+ALLOWED_ENVIRONMENTS = {"SBX", "DEV", "UAT", "PROD"}
+
 
 def load_config():
     if not CONFIG_PATH.exists():
@@ -61,6 +63,51 @@ def api_request(
             return json.loads(response_data)
         except json.JSONDecodeError:
             return {}
+
+
+def validate_deployment_target(config):
+    target_env = os.environ.get("TARGET_ENV", "").strip().upper()
+    target_space_id = os.environ.get("TARGET_SPACE_ID", "").strip()
+
+    if not target_env:
+        raise RuntimeError(
+            "TARGET_ENV is mandatory. "
+            "Allowed values: SBX, DEV, UAT, PROD."
+        )
+
+    if target_env not in ALLOWED_ENVIRONMENTS:
+        raise RuntimeError(
+            f"Invalid TARGET_ENV: {target_env}. "
+            "Allowed values: SBX, DEV, UAT, PROD."
+        )
+
+    if not target_space_id:
+        raise RuntimeError(
+            "TARGET_SPACE_ID is mandatory. Deployment stopped."
+        )
+
+    space_ids = config.get("space_ids")
+
+    if not isinstance(space_ids, dict):
+        raise RuntimeError(
+            "Invalid pipeline configuration: space_ids is missing."
+        )
+
+    configured_space_id = space_ids.get(target_env)
+
+    if not configured_space_id:
+        raise RuntimeError(
+            f"No Space ID configured for {target_env}. "
+            "Deployment stopped."
+        )
+
+    if configured_space_id != target_space_id:
+        raise RuntimeError(
+            f"Target Space ID does not match {target_env}. "
+            "Deployment stopped for safety."
+        )
+
+    return target_env, target_space_id
 
 
 def get_qvf_file():
@@ -378,42 +425,15 @@ def deploy_qvf():
 
     token = os.environ.get("QLIK_ACCESS_TOKEN")
 
-    target_env = os.environ.get(
-        "TARGET_ENV", "CUSTOM"
-    ).upper()
-
-    target_space_id = os.environ.get(
-        "TARGET_SPACE_ID"
-    )
-
     if not tenant or not token:
         raise RuntimeError(
             "Qlik tenant URL or API Key is missing."
         )
 
-    if not target_space_id:
-        target_space_id = config.get(
-            "space_ids", {}
-        ).get(target_env)
-
-    if not target_space_id:
-        raise ValueError(
-            "TARGET_SPACE_ID is missing."
-        )
-
-    # Verify configured environment and target Space ID.
-    configured_space_id = config.get(
-        "space_ids", {}
-    ).get(target_env)
-
-    if (
-        configured_space_id
-        and configured_space_id != target_space_id
-    ):
-        raise RuntimeError(
-            "Target Space ID does not match the configured "
-            f"{target_env} environment. Deployment stopped."
-        )
+    # Mandatory environment and Space ID validation.
+    target_env, target_space_id = validate_deployment_target(
+        config
+    )
 
     app_name = os.environ.get("APP_NAME")
 
