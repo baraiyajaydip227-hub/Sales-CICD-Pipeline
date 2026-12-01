@@ -5,22 +5,22 @@ on:
   workflow_dispatch:
     inputs:
       source_space_id:
-        description: "Source Shared Space ID"
+        description: "Source Space ID (SBX or DEV)"
         required: true
         type: string
 
       app_id:
-        description: "Selected Qlik Application ID"
+        description: "Source Qlik App ID"
         required: true
         type: string
 
       app_name:
-        description: "Selected Application Name"
+        description: "Qlik App Name"
         required: true
         type: string
 
       target_space_id:
-        description: "Target Space ID"
+        description: "Target Space ID (SBX, DEV, UAT or PROD)"
         required: true
         type: string
 
@@ -31,8 +31,11 @@ jobs:
 
   # JOB 1: BUILD QVF
   build-qvf:
-    name: Validate Source and Export QVF
+    name: Validate Source and Build QVF
     runs-on: ubuntu-latest
+
+    outputs:
+      target_env: ${{ steps.validate_inputs.outputs.target_env }}
 
     steps:
       - name: Checkout Repository
@@ -43,134 +46,105 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate Inputs and Spaces
+      - name: Validate Inputs and Configuration
         id: validate_inputs
         env:
-          QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
-          QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_API_KEY }}
           SOURCE_SPACE_ID: ${{ inputs.source_space_id }}
-          QLIK_APP_ID: ${{ inputs.app_id }}
-          APP_NAME: ${{ inputs.app_name }}
           TARGET_SPACE_ID: ${{ inputs.target_space_id }}
+          APP_ID: ${{ inputs.app_id }}
+          APP_NAME: ${{ inputs.app_name }}
         run: |
           python - <<'PY'
           import json
           import os
           import sys
-          from pathlib import Path
 
-          config_path = Path(".github/config/pipeline_config.json")
+          with open(".github/config/pipeline_config.json", encoding="utf-8") as f:
+              config = json.load(f)
 
-          with open(config_path, encoding="utf-8") as file:
-              config = json.load(file)
-
-          required = [
-              "QLIK_TENANT_URL",
-              "QLIK_ACCESS_TOKEN",
-              "SOURCE_SPACE_ID",
-              "QLIK_APP_ID",
-              "APP_NAME",
-              "TARGET_SPACE_ID"
-          ]
-
-          missing = [
-              key for key in required
-              if not os.environ.get(key, "").strip()
-          ]
-
-          if missing:
-              sys.exit(
-                  "Missing required values: " + ", ".join(missing)
-              )
-
-          spaces = config.get("space_ids", {})
+          spaces = config["space_ids"]
 
           source_id = os.environ["SOURCE_SPACE_ID"].strip()
           target_id = os.environ["TARGET_SPACE_ID"].strip()
-
-          allowed_sources = {
-              spaces.get("SBX"),
-              spaces.get("DEV")
-          } - {None}
-
-          if source_id not in allowed_sources:
-              sys.exit(
-                  "Invalid Source Space. Only configured "
-                  "SBX and DEV Shared Spaces are allowed."
-              )
-
-          target_env = next(
-              (
-                  name for name, space_id in spaces.items()
-                  if space_id == target_id
-              ),
-              None
-          )
-
-          if not target_env:
-              sys.exit(
-                  "Invalid Target Space ID. "
-                  "Target must be configured in pipeline_config.json."
-              )
-
-          if source_id == target_id:
-              sys.exit(
-                  "Source and Target Spaces cannot be the same. "
-                  "Deployment cancelled for safety."
-              )
-
+          app_id = os.environ["APP_ID"].strip()
           app_name = os.environ["APP_NAME"].strip()
 
-          if not app_name:
-              sys.exit("Application name cannot be empty.")
+          if not all([source_id, target_id, app_id, app_name]):
+              sys.exit("ERROR: All workflow inputs are required.")
 
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write(f"target_env={target_env}\n")
+          allowed_sources = {
+              spaces["SBX"],
+              spaces["DEV"]
+          }
+
+          if source_id not in allowed_sources:
+              sys.exit("ERROR: Source must be SBX or DEV.")
+
+          target_matches = [
+              env for env, space_id in spaces.items()
+              if space_id == target_id
+          ]
+
+          if len(target_matches) != 1:
+              sys.exit("ERROR: Target Space ID is not uniquely configured.")
+
+          target_env = target_matches[0]
+
+          if source_id == target_id:
+              sys.exit("ERROR: Source and target spaces cannot be the same.")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"target_env={target_env}\n")
 
           print("Input validation successful.")
           print(f"Source Space: {source_id}")
           print(f"Target Environment: {target_env}")
-          print(f"Target Space: {target_id}")
-          print(f"Application: {app_name}")
+          print(f"App Name: {app_name}")
+          print(f"App ID: {app_id}")
           PY
 
-      - name: Validate Python Syntax
+      - name: Validate Python Scripts
         run: |
           python -m py_compile .github/generator/export_qvf.py
           python -m py_compile .github/generator/deploy_qvf.py
 
       - name: Export No-Data QVF
-        id: export_qvf
         env:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
           QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_API_KEY }}
           QLIK_APP_ID: ${{ inputs.app_id }}
           APP_NAME: ${{ inputs.app_name }}
           SOURCE_SPACE_ID: ${{ inputs.source_space_id }}
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
-          GITHUB_SHA: ${{ github.sha }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          GIT_COMMIT: ${{ github.sha }}
         run: |
           python .github/generator/export_qvf.py
+
+      - name: Verify QVF Artifact
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          files = list(Path("dist").glob("*.qvf"))
+          if len(files) != 1:
+              raise SystemExit(
+                  f"Expected exactly one QVF file, found {len(files)}"
+              )
+          if files[0].stat().st_size == 0:
+              raise SystemExit("QVF artifact is empty.")
+          print(f"QVF artifact ready: {files[0].name}")
+          PY
 
       - name: Upload QVF Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Qlik-QVF-Build-${{ github.run_number }}
-          path: ${{ steps.export_qvf.outputs.qvf_path }}
+          path: dist/*.qvf
           if-no-files-found: error
           retention-days: 30
 
-      - name: Build Summary
-        run: |
-          echo "QVF Build Successful."
-          echo "Source Space ID: ${{ inputs.source_space_id }}"
-          echo "Application: ${{ inputs.app_name }}"
-          echo "Application ID: ${{ inputs.app_id }}"
-          echo "Artifact uploaded successfully."
-
   # JOB 2: DEPLOY QVF
   deploy-qvf:
-    name: Deploy QVF to Selected Target Space
+    name: Deploy QVF to Target Space
     runs-on: ubuntu-latest
     needs: build-qvf
 
@@ -189,28 +163,21 @@ jobs:
           name: Qlik-QVF-Build-${{ github.run_number }}
           path: dist
 
-      - name: Verify Downloaded QVF
+      - name: Verify Downloaded Artifact
         run: |
           python - <<'PY'
           from pathlib import Path
-          import sys
-
           files = list(Path("dist").glob("*.qvf"))
-
           if len(files) != 1:
-              sys.exit(
-                  f"Expected exactly one QVF artifact, found {len(files)}."
+              raise SystemExit(
+                  f"Expected exactly one QVF file, found {len(files)}"
               )
-
           if files[0].stat().st_size == 0:
-              sys.exit("Downloaded QVF artifact is empty.")
-
-          print(f"Verified QVF: {files[0].name}")
-          print(f"Size: {files[0].stat().st_size} bytes")
+              raise SystemExit("Downloaded QVF is empty.")
+          print(f"Artifact verified: {files[0].name}")
           PY
 
-      - name: Deploy QVF to Selected Target Space
-        id: deploy
+      - name: Deploy QVF
         env:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
           QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_API_KEY }}
@@ -225,8 +192,6 @@ jobs:
       - name: Deployment Summary
         if: success()
         run: |
-          echo "QVF Deployment Successful."
-          echo "Application: ${{ inputs.app_name }}"
+          echo "QVF deployment completed."
           echo "Target Environment: ${{ needs.build-qvf.outputs.target_env }}"
           echo "Target Space ID: ${{ inputs.target_space_id }}"
-          echo "New Application ID: ${{ steps.deploy.outputs.app_id }}"
