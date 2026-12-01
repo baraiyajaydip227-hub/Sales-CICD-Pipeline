@@ -5,9 +5,15 @@ on:
   push:
     branches:
       - main
+
   pull_request:
     branches:
       - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   validate:
@@ -15,13 +21,38 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # Step 1: Checkout Repository
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # Step 2: Setup Python
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
+      # Step 3: Validate Python Syntax
+      - name: Validate Python Syntax
+        run: |
+          python -m py_compile .github/scripts/validate_config.py
+
+      # Step 4: Validate JSON Configuration
+      - name: Validate JSON Configuration
+        run: |
+          python -m json.tool .github/config/pipeline_config.json > /dev/null
+
+      # Step 5: Validate Pipeline Configuration
       - name: Validate Pipeline Configuration
-        run: python .github/scripts/validate_config.py
+        run: |
+          python .github/scripts/validate_config.py
+
+      # Step 6: Validation Completed
+      - name: Validation Summary
+        if: success()
+        run: |
+          echo "=================================="
+          echo "QLIK CI VALIDATION SUCCESSFUL"
+          echo "=================================="
+          echo "Python syntax: PASSED"
+          echo "JSON validation: PASSED"
+          echo "Pipeline configuration: PASSED"
