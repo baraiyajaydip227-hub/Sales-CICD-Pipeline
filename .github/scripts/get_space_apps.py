@@ -86,7 +86,7 @@ def get_spaces(tenant, token):
 
     items = get_paginated_data(url, token)
 
-    all_spaces = []
+    deployment_spaces = []
     shared_spaces = []
 
     for item in items:
@@ -98,30 +98,38 @@ def get_spaces(tenant, token):
         if not space_id or not space_name:
             continue
 
+        space_type = str(space_type).lower()
+
         space = {
             "id": space_id,
             "name": space_name,
             "type": space_type
         }
 
-        all_spaces.append(space)
+        # Shared and Managed Spaces are deployment targets
+        if space_type in ("shared", "managed"):
+            deployment_spaces.append(space)
 
-        if str(space_type).lower() == "shared":
+        # Only Shared Spaces are valid source spaces
+        if space_type == "shared":
             shared_spaces.append(space)
 
+    deployment_spaces.sort(key=lambda x: x["name"].lower())
     shared_spaces.sort(key=lambda x: x["name"].lower())
 
-    print(f"Total Spaces Found: {len(all_spaces)}")
-    print(f"Shared Spaces Available: {len(shared_spaces)}")
+    print(f"Total Deployment Spaces: {len(deployment_spaces)}")
+    print(f"Available Source Shared Spaces: {len(shared_spaces)}")
 
-    for space in all_spaces:
+    print("\nAvailable Deployment Spaces:")
+
+    for space in deployment_spaces:
         print(
             f"Space: {space['name']} | "
             f"ID: {space['id']} | "
             f"Type: {space['type']}"
         )
 
-    print("\nAvailable Source/Target Shared Spaces:")
+    print("\nAvailable Source Shared Spaces:")
 
     for space in shared_spaces:
         print(
@@ -129,12 +137,12 @@ def get_spaces(tenant, token):
             f"ID: {space['id']}"
         )
 
-    return shared_spaces
+    return deployment_spaces, shared_spaces
 
 
 def get_apps(tenant, token, space_id):
 
-    print("\nFetching Applications from selected Shared Space...")
+    print("\nFetching Applications from selected Source Space...")
 
     params = urllib.parse.urlencode({
         "resourceType": "app",
@@ -170,7 +178,7 @@ def get_apps(tenant, token, space_id):
         if not app_id or not app_name:
             continue
 
-        # Only apps belonging to the selected space
+        # Only apps belonging to the selected Source Space
         if item_space_id != space_id:
             continue
 
@@ -218,18 +226,22 @@ def main():
     print("QLIK SPACE AND APPLICATION DISCOVERY")
     print("=" * 55)
 
-    # STEP 1: Fetch Shared Spaces
+    # STEP 1: Fetch deployment and source Spaces
 
-    shared_spaces = get_spaces(tenant, token)
+    deployment_spaces, shared_spaces = get_spaces(
+        tenant,
+        token
+    )
 
-    if not shared_spaces:
+    if not deployment_spaces:
         raise RuntimeError(
-            "No accessible Shared Spaces found."
+            "No accessible Shared or Managed Spaces found."
         )
 
-    # STEP 2: Return Shared Space list
+    # STEP 2: Return deployment and source Space lists
 
-    write_output("spaces_json", shared_spaces)
+    write_output("spaces_json", deployment_spaces)
+    write_output("source_spaces_json", shared_spaces)
 
     # STEP 3: Validate selected Source Space
 
