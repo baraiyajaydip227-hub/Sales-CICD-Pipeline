@@ -18,19 +18,21 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # STEP 1: CHECKOUT
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # STEP 2: SETUP PYTHON
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      # STEP 1: CHECK SECRETS
+      # STEP 3: CHECK QLIK SECRETS
       - name: Check Qlik Secrets
         env:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
-          QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_ACCESS_TOKEN }}
+          QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_API_KEY }}
         run: |
           if [ -z "$QLIK_TENANT_URL" ]; then
             echo "ERROR: QLIK_TENANT_URL is MISSING"
@@ -39,9 +41,9 @@ jobs:
           fi
 
           if [ -z "$QLIK_ACCESS_TOKEN" ]; then
-            echo "ERROR: QLIK_ACCESS_TOKEN is MISSING"
+            echo "ERROR: QLIK_API_KEY is MISSING"
           else
-            echo "SUCCESS: QLIK_ACCESS_TOKEN is AVAILABLE"
+            echo "SUCCESS: QLIK_API_KEY is AVAILABLE"
           fi
 
           if [ -z "$QLIK_TENANT_URL" ] || [ -z "$QLIK_ACCESS_TOKEN" ]; then
@@ -49,11 +51,11 @@ jobs:
             exit 1
           fi
 
-      # STEP 2: DISCOVER SPACES AND APPS
+      # STEP 4: DISCOVER SPACES AND APPS
       - name: Discover Spaces and Apps
         env:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
-          QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_ACCESS_TOKEN }}
+          QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_API_KEY }}
           SOURCE_SPACE_ID: ${{ inputs.source_space_id }}
         run: |
           python .github/scripts/get_space_apps.py
