@@ -1,0 +1,71 @@
+
+name: Qlik Export Validation Only
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_space_id:
+        description: "Select Source Shared Space ID"
+        required: true
+        type: string
+
+      app_id:
+        description: "Select Qlik Application ID"
+        required: true
+        type: string
+
+      app_name:
+        description: "Qlik Application Name"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  export-validation:
+    name: Validate Source and Export QVF
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate Inputs and Secrets
+        env:
+          QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
+          QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_API_KEY }}
+          SOURCE_SPACE_ID: ${{ inputs.source_space_id }}
+          QLIK_APP_ID: ${{ inputs.app_id }}
+          APP_NAME: ${{ inputs.app_name }}
+        run: |
+          python -c "import os; required=['QLIK_TENANT_URL','QLIK_ACCESS_TOKEN','SOURCE_SPACE_ID','QLIK_APP_ID','APP_NAME']; missing=[x for x in required if not os.environ.get(x,'').strip()]; print('Missing required values:', ', '.join(missing) if missing else 'None'); raise SystemExit(1 if missing else 0)"
+
+      - name: Validate Python Syntax
+        run: |
+          python -m py_compile .github/generator/export_qvf.py
+
+      - name: Export No-Data QVF
+        env:
+          QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
+          QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_API_KEY }}
+          SOURCE_SPACE_ID: ${{ inputs.source_space_id }}
+          QLIK_APP_ID: ${{ inputs.app_id }}
+          APP_NAME: ${{ inputs.app_name }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          python .github/generator/export_qvf.py
+
+      - name: Upload QVF Validation Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qlik-Export-Validation-${{ github.run_number }}
+          path: dist/*.qvf
+          if-no-files-found: error
+          retention-days: 7
