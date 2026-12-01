@@ -3,526 +3,171 @@ import json
 import os
 import sys
 import time
+import uuid
+import urllib.parse
 import urllib.request
 import urllib.error
-import urllib.parse
 from pathlib import Path
-from urllib.parse import urljoin
 
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / ".github" / "config" / "pipeline_config.json"
 
-DELETE_WAIT_SECONDS = 120
-DELETE_POLL_INTERVAL = 5
+TENANT_URL = os.getenv("QLIK_TENANT_URL", "").rstrip("/")
+ACCESS_TOKEN = os.getenv("QLIK_ACCESS_TOKEN", "")
 
-ALLOWED_ENVIRONMENTS = {"SBX", "DEV", "UAT", "PROD"}
+APP_NAME = os.getenv("APP_NAME", "").strip()
+SOURCE_SPACE_ID = os.getenv("SOURCE_SPACE_ID", "").strip()
+TARGET_SPACE_ID = os.getenv("TARGET_SPACE_ID", "").strip()
+TARGET_ENV = os.getenv("TARGET_ENV", "").strip().upper()
 
+
+# ---------------------------------------------------------
+# CONFIGURATION
+# ---------------------------------------------------------
 
 def load_config():
     if not CONFIG_PATH.exists():
         raise FileNotFoundError(
-            f"Configuration not found: {CONFIG_PATH}"
+            f"Config file not found: {CONFIG_PATH}"
         )
 
-    with open(CONFIG_PATH, encoding="utf-8") as file:
+    with open(CONFIG_PATH, "r", encoding="utf-8") as file:
         return json.load(file)
 
 
-def api_request(
-    url,
-    token,
-    method="GET",
-    data=None,
-    content_type="application/json"
-):
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json"
+def validate_environment():
+    required = {
+        "QLIK_TENANT_URL": TENANT_URL,
+        "QLIK_ACCESS_TOKEN": ACCESS_TOKEN,
+        "APP_NAME": APP_NAME,
+        "TARGET_SPACE_ID": TARGET_SPACE_ID,
+        "TARGET_ENV": TARGET_ENV,
     }
 
-    if data is not None:
+    missing = [
+        key for key, value in required.items()
+        if not value
+    ]
+
+    if missing:
+        raise ValueError(
+            "Missing environment variables: "
+            + ", ".join(missing)
+        )
+
+    if TARGET_ENV not in {"SBX", "DEV", "UAT", "PROD"}:
+        raise ValueError(
+            f"Invalid TARGET_ENV: {TARGET_ENV}"
+        )
+
+
+def validate_deployment_target(config):
+    space_ids = config.get("space_ids", {})
+
+    if not isinstance(space_ids, dict):
+        raise ValueError(
+            "Invalid configuration: space_ids must be an object"
+        )
+
+    configured_target = space_ids.get(TARGET_ENV)
+
+    if not configured_target:
+        raise ValueError(
+            f"{TARGET_ENV} Space ID is missing in pipeline_config.json"
+        )
+
+    if configured_target != TARGET_SPACE_ID:
+        raise ValueError(
+            f"TARGET_SPACE_ID does not match configured {TARGET_ENV} Space ID"
+        )
+
+    if TARGET_ENV in {"UAT", "PROD"}:
+        dev_space_id = space_ids.get("DEV")
+
+        if not dev_space_id:
+            raise ValueError(
+                "DEV Space ID is missing in pipeline_config.json"
+            )
+
+        if SOURCE_SPACE_ID != dev_space_id:
+            raise ValueError(
+                "Managed Space deployment must use DEV Shared Space "
+                "as the source."
+            )
+
+        if TARGET_SPACE_ID == dev_space_id:
+            raise ValueError(
+                "Managed target cannot be the DEV source space."
+            )
+
+    elif TARGET_ENV == "DEV":
+        sbx_space_id = space_ids.get("SBX")
+
+        if sbx_space_id and SOURCE_SPACE_ID:
+            if SOURCE_SPACE_ID != sbx_space_id:
+                raise ValueError(
+                    "DEV deployment source must be the configured SBX Space."
+                )
+
+    elif TARGET_ENV == "SBX":
+        if SOURCE_SPACE_ID == TARGET_SPACE_ID:
+            raise ValueError(
+                "Source and target spaces cannot be the same."
+            )
+
+    print(f"Target Environment : {TARGET_ENV}")
+    print(f"Target Space ID    : {TARGET_SPACE_ID}")
+
+
+# ---------------------------------------------------------
+# API HELPERS
+# ---------------------------------------------------------
+
+def api_request(
+    endpoint,
+    method="GET",
+    body=None,
+    content_type="application/json",
+    timeout=180
+):
+    url = f"{TENANT_URL}{endpoint}"
+
+    headers = {
+        "Authorization": f"Bearer {ACCESS_TOKEN}",
+        "Accept": "application/json",
+    }
+
+    if content_type:
         headers["Content-Type"] = content_type
+
+    if isinstance(body, dict):
+        body = json.dumps(body).encode("utf-8")
 
     request = urllib.request.Request(
         url,
-        data=data,
+        data=body,
         headers=headers,
         method=method
     )
 
-    with urllib.request.urlopen(request, timeout=600) as response:
-        response_data = response.read().decode(
-            "utf-8", errors="replace"
-        )
-
-        if not response_data:
-            return {}
-
-        try:
-            return json.loads(response_data)
-        except json.JSONDecodeError:
-            return {}
-
-
-def validate_deployment_target(config):
-    target_env = os.environ.get("TARGET_ENV", "").strip().upper()
-    target_space_id = os.environ.get("TARGET_SPACE_ID", "").strip()
-
-    if not target_env:
-        raise RuntimeError(
-            "TARGET_ENV is mandatory. "
-            "Allowed values: SBX, DEV, UAT, PROD."
-        )
-
-    if target_env not in ALLOWED_ENVIRONMENTS:
-        raise RuntimeError(
-            f"Invalid TARGET_ENV: {target_env}. "
-            "Allowed values: SBX, DEV, UAT, PROD."
-        )
-
-    if not target_space_id:
-        raise RuntimeError(
-            "TARGET_SPACE_ID is mandatory. Deployment stopped."
-        )
-
-    space_ids = config.get("space_ids")
-
-    if not isinstance(space_ids, dict):
-        raise RuntimeError(
-            "Invalid pipeline configuration: space_ids is missing."
-        )
-
-    configured_space_id = space_ids.get(target_env)
-
-    if not configured_space_id:
-        raise RuntimeError(
-            f"No Space ID configured for {target_env}. "
-            "Deployment stopped."
-        )
-
-    if configured_space_id != target_space_id:
-        raise RuntimeError(
-            f"Target Space ID does not match {target_env}. "
-            "Deployment stopped for safety."
-        )
-
-    return target_env, target_space_id
-
-
-def get_qvf_file():
-    qvf_path = os.environ.get("QVF_PATH")
-
-    if qvf_path:
-        path = Path(qvf_path)
-
-        if not path.is_absolute():
-            path = ROOT / path
-    else:
-        directory = Path(
-            os.environ.get("QVF_DIRECTORY", "dist")
-        )
-
-        if not directory.is_absolute():
-            directory = ROOT / directory
-
-        qvf_files = list(directory.glob("*.qvf"))
-
-        if not qvf_files:
-            raise FileNotFoundError(
-                f"No QVF artifact found in {directory}"
-            )
-
-        path = max(
-            qvf_files,
-            key=lambda item: item.stat().st_mtime
-        )
-
-    if not path.is_file():
-        raise FileNotFoundError(
-            f"QVF file not found: {path}"
-        )
-
-    if path.suffix.lower() != ".qvf":
-        raise ValueError(
-            "Invalid artifact. Expected .qvf file."
-        )
-
-    if path.stat().st_size == 0:
-        raise ValueError("QVF artifact is empty.")
-
-    return path
-
-
-def get_item_details(item):
-    attributes = item.get("resourceAttributes") or {}
-
-    app_id = (
-        item.get("resourceId")
-        or attributes.get("id")
-        or item.get("id")
-    )
-
-    app_name = (
-        item.get("name")
-        or attributes.get("name")
-    )
-
-    space_id = (
-        item.get("spaceId")
-        or attributes.get("spaceId")
-    )
-
-    resource_type = (
-        item.get("resourceType")
-        or attributes.get("resourceType")
-    )
-
-    return {
-        "id": app_id,
-        "name": app_name,
-        "space_id": space_id,
-        "resource_type": resource_type
-    }
-
-
-def get_existing_apps(tenant, token, space_id, app_name):
-    print("\nChecking existing application in target Space...")
-
-    params = urllib.parse.urlencode({
-        "resourceType": "app",
-        "spaceId": space_id,
-        "limit": 100
-    })
-
-    next_url = f"{tenant}/api/v1/items?{params}"
-
-    matching_apps = []
-    visited_urls = set()
-
-    while next_url:
-        if next_url in visited_urls:
-            raise RuntimeError(
-                "Repeated pagination URL detected."
-            )
-
-        visited_urls.add(next_url)
-
-        result = api_request(next_url, token)
-
-        items = result.get("data", [])
-
-        if not isinstance(items, list):
-            raise RuntimeError(
-                "Unexpected Qlik Items API response."
-            )
-
-        for item in items:
-            details = get_item_details(item)
-
-            if details["name"] != app_name:
-                continue
-
-            if (
-                details["resource_type"]
-                and details["resource_type"].lower() != "app"
-            ):
-                continue
-
-            if not details["space_id"]:
-                raise RuntimeError(
-                    "An application with the requested name "
-                    "was found, but its Space ID could not be verified. "
-                    "Deployment stopped for safety."
-                )
-
-            if details["space_id"] != space_id:
-                continue
-
-            if not details["id"]:
-                raise RuntimeError(
-                    "Existing application ID could not be verified. "
-                    "Deployment stopped for safety."
-                )
-
-            matching_apps.append({
-                "id": details["id"],
-                "name": details["name"],
-                "space_id": details["space_id"]
-            })
-
-        next_link = (
-            result.get("links", {})
-            .get("next", {})
-            .get("href")
-        )
-
-        if not next_link:
-            next_link = result.get("next")
-
-        if next_link:
-            next_url = urljoin(
-                f"{tenant}/",
-                next_link
-            )
-        else:
-            next_url = None
-
-    print(
-        f"Matching applications in selected Space: "
-        f"{len(matching_apps)}"
-    )
-
-    return matching_apps
-
-
-def wait_for_app_deletion(
-    tenant,
-    token,
-    space_id,
-    app_name
-):
-    print("\nVerifying application deletion...")
-
-    start_time = time.time()
-
-    while time.time() - start_time < DELETE_WAIT_SECONDS:
-        remaining_apps = get_existing_apps(
-            tenant,
-            token,
-            space_id,
-            app_name
-        )
-
-        if not remaining_apps:
-            print("Deletion verified successfully.")
-            return
-
-        print(
-            "Application still exists. "
-            f"Retrying in {DELETE_POLL_INTERVAL} seconds..."
-        )
-
-        time.sleep(DELETE_POLL_INTERVAL)
-
-    raise RuntimeError(
-        "Application deletion could not be verified. "
-        "Import cancelled."
-    )
-
-
-def delete_existing_app(
-    tenant,
-    token,
-    app_id,
-    space_id,
-    app_name
-):
-    print("\nExisting application detected.")
-    print(f"Existing App ID: {app_id}")
-    print(f"Verified Target Space ID: {space_id}")
-
-    print("Deleting existing application...")
-
-    delete_url = f"{tenant}/api/v1/apps/{app_id}"
-
-    api_request(
-        delete_url,
-        token,
-        method="DELETE"
-    )
-
-    print("Delete request completed.")
-
-    wait_for_app_deletion(
-        tenant,
-        token,
-        space_id,
-        app_name
-    )
-
-
-def import_qvf(
-    tenant,
-    token,
-    qvf_file,
-    space_id,
-    app_name
-):
-    print("\nImporting QVF artifact...")
-
-    params = urllib.parse.urlencode({
-        "spaceId": space_id,
-        "name": app_name,
-        "mode": "NEW"
-    })
-
-    import_url = (
-        f"{tenant}/api/v1/apps/import?{params}"
-    )
-
-    with open(qvf_file, "rb") as file:
-        qvf_data = file.read()
-
-    if not qvf_data:
-        raise RuntimeError("QVF artifact is empty.")
-
-    result = api_request(
-        import_url,
-        token,
-        method="POST",
-        data=qvf_data,
-        content_type="application/octet-stream"
-    )
-
-    attributes = result.get("attributes", {})
-
-    deployed_app_id = (
-        attributes.get("id")
-        or result.get("id")
-    )
-
-    if not deployed_app_id:
-        raise RuntimeError(
-            "Qlik did not return the imported App ID."
-        )
-
-    deployed_app_name = (
-        attributes.get("name")
-        or result.get("name")
-        or app_name
-    )
-
-    return deployed_app_id, deployed_app_name
-
-
-def write_github_output(
-    app_id,
-    target_space_id,
-    target_env
-):
-    github_output = os.environ.get("GITHUB_OUTPUT")
-
-    if not github_output:
-        return
-
-    with open(
-        github_output,
-        "a",
-        encoding="utf-8"
-    ) as file:
-        file.write(f"app_id={app_id}\n")
-        file.write(f"target_space_id={target_space_id}\n")
-        file.write(f"environment={target_env}\n")
-
-
-def deploy_qvf():
-    config = load_config()
-
-    tenant = os.environ.get(
-        "QLIK_TENANT_URL", ""
-    ).rstrip("/")
-
-    token = os.environ.get("QLIK_ACCESS_TOKEN")
-
-    if not tenant or not token:
-        raise RuntimeError(
-            "Qlik tenant URL or API Key is missing."
-        )
-
-    # Mandatory environment and Space ID validation.
-    target_env, target_space_id = validate_deployment_target(
-        config
-    )
-
-    app_name = os.environ.get("APP_NAME")
-
-    if not app_name:
-        app_name = config["project"]["base_app"]
-
-    app_name = app_name.strip()
-
-    if not app_name:
-        raise ValueError(
-            "Application name cannot be empty."
-        )
-
-    qvf_file = get_qvf_file()
-
-    print("=" * 55)
-    print("Starting Qlik QVF Deployment")
-    print("=" * 55)
-
-    print(f"Application: {app_name}")
-    print(f"Target Environment: {target_env}")
-    print(f"Target Space ID: {target_space_id}")
-    print(f"QVF Artifact: {qvf_file.name}")
-    print(f"Artifact Size: {qvf_file.stat().st_size} bytes")
-
-    # STEP 1: Find existing app in selected target Space.
-    existing_apps = get_existing_apps(
-        tenant,
-        token,
-        target_space_id,
-        app_name
-    )
-
-    if len(existing_apps) > 1:
-        raise RuntimeError(
-            f"Multiple applications named '{app_name}' "
-            "found in the selected target Space. "
-            "Deployment stopped. No application was deleted."
-        )
-
-    # STEP 2: Delete existing app, if found.
-    if existing_apps:
-        existing_app = existing_apps[0]
-
-        delete_existing_app(
-            tenant,
-            token,
-            existing_app["id"],
-            target_space_id,
-            app_name
-        )
-    else:
-        print(
-            "\nNo existing application found. "
-            "A new application will be created."
-        )
-
-    # STEP 3: Import the new QVF artifact.
-    deployed_app_id, deployed_app_name = import_qvf(
-        tenant,
-        token,
-        qvf_file,
-        target_space_id,
-        app_name
-    )
-
-    # STEP 4: Save GitHub Actions outputs.
-    write_github_output(
-        deployed_app_id,
-        target_space_id,
-        target_env
-    )
-
-    # STEP 5: Deployment summary.
-    print("\n" + "=" * 55)
-    print("DEPLOYMENT SUCCESSFUL")
-    print("=" * 55)
-
-    print(f"Application: {deployed_app_name}")
-    print(f"New Application ID: {deployed_app_id}")
-    print(f"Target Space ID: {target_space_id}")
-    print(f"Artifact: {qvf_file.name}")
-
-    print("\nQVF replacement completed successfully.")
-
-
-if __name__ == "__main__":
     try:
-        deploy_qvf()
+        with urllib.request.urlopen(
+            request,
+            timeout=timeout
+        ) as response:
+
+            response_data = response.read()
+
+            if not response_data:
+                return {}
+
+            try:
+                return json.loads(
+                    response_data.decode("utf-8")
+                )
+            except json.JSONDecodeError:
+                return response_data
 
     except urllib.error.HTTPError as error:
         error_body = error.read().decode(
@@ -530,11 +175,446 @@ if __name__ == "__main__":
             errors="replace"
         )
 
-        print(f"HTTP Status: {error.code}")
-        print(f"Qlik API Error: {error_body}")
+        raise RuntimeError(
+            f"Qlik API Error: HTTP {error.code}\n"
+            f"Endpoint: {endpoint}\n"
+            f"Response: {error_body}"
+        ) from error
 
-        sys.exit(1)
+    except urllib.error.URLError as error:
+        raise RuntimeError(
+            f"Qlik API connection failed: {error}"
+        ) from error
+
+
+def get_item_name(item):
+    attributes = item.get("resourceAttributes", {})
+    return (
+        attributes.get("name")
+        or item.get("name")
+        or item.get("attributes", {}).get("name")
+    )
+
+
+def get_item_id(item):
+    attributes = item.get("resourceAttributes", {})
+    return (
+        attributes.get("id")
+        or item.get("id")
+        or item.get("resourceId")
+    )
+
+
+def get_existing_apps(space_id):
+    query = urllib.parse.urlencode({
+        "resourceType": "app",
+        "spaceId": space_id,
+        "limit": 100
+    })
+
+    response = api_request(
+        f"/api/v1/items?{query}"
+    )
+
+    items = response.get("data", [])
+
+    if not isinstance(items, list):
+        raise RuntimeError(
+            "Unexpected response while retrieving Qlik apps."
+        )
+
+    return items
+
+
+def find_app_by_name(space_id, app_name):
+    apps = get_existing_apps(space_id)
+
+    matches = [
+        app for app in apps
+        if get_item_name(app) == app_name
+    ]
+
+    if len(matches) > 1:
+        raise RuntimeError(
+            f"Multiple apps named '{app_name}' found "
+            f"in Space {space_id}. Deployment stopped for safety."
+        )
+
+    return matches[0] if matches else None
+
+
+# ---------------------------------------------------------
+# QVF FILE
+# ---------------------------------------------------------
+
+def get_qvf_file():
+    configured_path = os.getenv("QVF_FILE_PATH", "").strip()
+
+    if configured_path:
+        path = Path(configured_path)
+
+        if not path.is_absolute():
+            path = ROOT / path
+
+        if not path.exists() or path.suffix.lower() != ".qvf":
+            raise FileNotFoundError(
+                f"Configured QVF file not found: {path}"
+            )
+
+        return path
+
+    configured_dir = os.getenv("QVF_DIR", "").strip()
+
+    search_root = (
+        Path(configured_dir)
+        if configured_dir
+        else ROOT
+    )
+
+    if not search_root.is_absolute():
+        search_root = ROOT / search_root
+
+    if not search_root.exists():
+        raise FileNotFoundError(
+            f"QVF search directory not found: {search_root}"
+        )
+
+    qvf_files = list(search_root.rglob("*.qvf"))
+
+    if not qvf_files:
+        raise FileNotFoundError(
+            f"No QVF file found in: {search_root}"
+        )
+
+    exact_matches = [
+        path for path in qvf_files
+        if path.stem.lower() == APP_NAME.lower()
+    ]
+
+    if len(exact_matches) == 1:
+        return exact_matches[0]
+
+    if len(qvf_files) == 1:
+        return qvf_files[0]
+
+    raise RuntimeError(
+        "Multiple QVF files found. Set QVF_FILE_PATH "
+        "to the exact artifact file."
+    )
+
+
+# ---------------------------------------------------------
+# DELETE APP - SHARED SPACES ONLY
+# ---------------------------------------------------------
+
+def delete_existing_shared_app(space_id, app_name):
+    existing_app = find_app_by_name(
+        space_id,
+        app_name
+    )
+
+    if not existing_app:
+        print(
+            f"No existing app named '{app_name}' "
+            "found in Shared Space."
+        )
+        return
+
+    app_id = get_item_id(existing_app)
+
+    if not app_id:
+        raise RuntimeError(
+            "Could not identify existing Shared Space app ID."
+        )
+
+    print(
+        f"Existing Shared app found. Deleting: {app_id}"
+    )
+
+    api_request(
+        f"/api/v1/apps/{urllib.parse.quote(app_id, safe='')}",
+        method="DELETE"
+    )
+
+    for attempt in range(30):
+        time.sleep(2)
+
+        if not find_app_by_name(space_id, app_name):
+            print("Existing Shared app deleted successfully.")
+            return
+
+    raise RuntimeError(
+        "Existing Shared app could not be deleted within timeout."
+    )
+
+
+# ---------------------------------------------------------
+# IMPORT QVF INTO SHARED SPACE
+# ---------------------------------------------------------
+
+def import_qvf(qvf_path, space_id, import_name):
+    print(f"Importing QVF: {qvf_path}")
+    print(f"Import Space : {space_id}")
+    print(f"Import Name  : {import_name}")
+
+    query = urllib.parse.urlencode({
+        "spaceId": space_id,
+        "name": import_name,
+        "mode": "NEW"
+    })
+
+    with open(qvf_path, "rb") as file:
+        qvf_data = file.read()
+
+    if not qvf_data:
+        raise RuntimeError("QVF file is empty.")
+
+    response = api_request(
+        f"/api/v1/apps/import?{query}",
+        method="POST",
+        body=qvf_data,
+        content_type="application/octet-stream",
+        timeout=600
+    )
+
+    app_id = (
+        response.get("attributes", {}).get("id")
+        or response.get("id")
+    )
+
+    if not app_id:
+        raise RuntimeError(
+            "QVF import response did not contain an app ID:\n"
+            + json.dumps(response, indent=2)
+        )
+
+    print(f"QVF imported successfully. App ID: {app_id}")
+
+    return app_id
+
+
+# ---------------------------------------------------------
+# MANAGED SPACE - PUBLISH / REPUBLISH
+# ---------------------------------------------------------
+
+def publish_to_managed_space(
+    source_app_id,
+    target_space_id,
+    app_name
+):
+    existing_app = find_app_by_name(
+        target_space_id,
+        app_name
+    )
+
+    endpoint = (
+        f"/api/v1/apps/"
+        f"{urllib.parse.quote(source_app_id, safe='')}"
+        f"/publish"
+    )
+
+    if existing_app:
+        target_app_id = get_item_id(existing_app)
+
+        if not target_app_id:
+            raise RuntimeError(
+                "Could not identify existing Managed Space app ID."
+            )
+
+        print(
+            f"Existing Managed app found: {target_app_id}"
+        )
+        print("Republishing existing Managed app...")
+
+        response = api_request(
+            endpoint,
+            method="PUT",
+            body={
+                "targetId": target_app_id,
+                "checkOriginAppId": False,
+                "data": "target"
+            }
+        )
+
+        published_app_id = (
+            response.get("attributes", {}).get("id")
+            or response.get("id")
+            or target_app_id
+        )
+
+        print(
+            f"Managed app republished successfully: "
+            f"{published_app_id}"
+        )
+
+    else:
+        print("No existing Managed app found.")
+        print("Publishing new app...")
+
+        response = api_request(
+            endpoint,
+            method="POST",
+            body={
+                "spaceId": target_space_id,
+                "data": "source",
+                "attributes": {
+                    "name": app_name,
+                    "description": ""
+                }
+            }
+        )
+
+        published_app_id = (
+            response.get("attributes", {}).get("id")
+            or response.get("id")
+        )
+
+        if not published_app_id:
+            raise RuntimeError(
+                "Publish response did not contain an app ID:\n"
+                + json.dumps(response, indent=2)
+            )
+
+        print(
+            f"Managed app published successfully: "
+            f"{published_app_id}"
+        )
+
+    return published_app_id
+
+
+# ---------------------------------------------------------
+# GITHUB ACTIONS OUTPUT
+# ---------------------------------------------------------
+
+def write_github_output(name, value):
+    output_file = os.getenv("GITHUB_OUTPUT")
+
+    if not output_file:
+        return
+
+    with open(
+        output_file,
+        "a",
+        encoding="utf-8"
+    ) as file:
+        file.write(f"{name}={value}\n")
+
+
+# ---------------------------------------------------------
+# DEPLOYMENT
+# ---------------------------------------------------------
+
+def deploy_qvf():
+    validate_environment()
+
+    config = load_config()
+    validate_deployment_target(config)
+
+    qvf_path = get_qvf_file()
+
+    print("\n========== QLIK DEPLOYMENT ==========")
+    print(f"App Name   : {APP_NAME}")
+    print(f"Target Env : {TARGET_ENV}")
+    print(f"QVF File   : {qvf_path}")
+    print("=====================================\n")
+
+    # -----------------------------------------------------
+    # SBX / DEV: IMPORT INTO SHARED SPACE
+    # -----------------------------------------------------
+
+    if TARGET_ENV in {"SBX", "DEV"}:
+
+        delete_existing_shared_app(
+            TARGET_SPACE_ID,
+            APP_NAME
+        )
+
+        imported_app_id = import_qvf(
+            qvf_path,
+            TARGET_SPACE_ID,
+            APP_NAME
+        )
+
+        write_github_output(
+            "app_id",
+            imported_app_id
+        )
+
+        write_github_output(
+            "deployed_app_id",
+            imported_app_id
+        )
+
+        print("\nShared Space deployment completed.")
+
+    # -----------------------------------------------------
+    # UAT / PROD: IMPORT TO DEV SHARED, THEN PUBLISH
+    # -----------------------------------------------------
+
+    elif TARGET_ENV in {"UAT", "PROD"}:
+
+        run_id = (
+            os.getenv("GITHUB_RUN_ID")
+            or uuid.uuid4().hex[:12]
+        )
+
+        safe_app_name = "".join(
+            character if character.isalnum() or character in "-_"
+            else "_"
+            for character in APP_NAME
+        )
+
+        staging_name = (
+            f"__CICD_STAGE__{safe_app_name}__{run_id}"
+        )
+
+        print(
+            "Importing no-data QVF into DEV Shared Space "
+            "for Managed Space publishing."
+        )
+
+        staging_app_id = import_qvf(
+            qvf_path,
+            SOURCE_SPACE_ID,
+            staging_name
+        )
+
+        published_app_id = publish_to_managed_space(
+            staging_app_id,
+            TARGET_SPACE_ID,
+            APP_NAME
+        )
+
+        write_github_output(
+            "staging_app_id",
+            staging_app_id
+        )
+
+        write_github_output(
+            "published_app_id",
+            published_app_id
+        )
+
+        write_github_output(
+            "deployed_app_id",
+            published_app_id
+        )
+
+        print("\nManaged Space deployment completed.")
+
+    print("\n========== DEPLOYMENT SUCCESS ==========")
+
+
+# ---------------------------------------------------------
+# MAIN
+# ---------------------------------------------------------
+
+if __name__ == "__main__":
+    try:
+        deploy_qvf()
 
     except Exception as error:
-        print(f"\nERROR: {error}")
+        print("\nDEPLOYMENT FAILED")
+        print(str(error))
         sys.exit(1)
