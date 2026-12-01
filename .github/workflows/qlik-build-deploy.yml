@@ -92,6 +92,8 @@ jobs:
         env:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
           QLIK_APP_ID: ${{ inputs.app_id }}
+          APP_NAME: ${{ inputs.app_name }}
+          SOURCE_SPACE_ID: ${{ inputs.source_space_id }}
         run: |
           python .github/generator/export_qvf.py
 
@@ -155,7 +157,6 @@ jobs:
         id: deploy
         env:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
-          QLIK_APP_ID: ${{ inputs.app_id }}
           APP_NAME: ${{ inputs.app_name }}
           SOURCE_SPACE_ID: ${{ inputs.source_space_id }}
           TARGET_SPACE_ID: ${{ inputs.target_space_id }}
@@ -170,4 +171,4 @@ jobs:
           echo "Application: ${{ inputs.app_name }}"
           echo "Source Space ID: ${{ inputs.source_space_id }}"
           echo "Target Space ID: ${{ inputs.target_space_id }}"
-          echo "Application ID: ${{ steps.deploy.outputs.app_id }}"
+          echo "New Application ID: ${{ steps.deploy.outputs.app_id }}"
