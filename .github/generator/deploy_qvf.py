@@ -7,10 +7,14 @@ import urllib.request
 import urllib.error
 import urllib.parse
 from pathlib import Path
+from urllib.parse import urljoin
 
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / ".github" / "config" / "pipeline_config.json"
+
+DELETE_WAIT_SECONDS = 120
+DELETE_POLL_INTERVAL = 5
 
 
 def load_config():
@@ -97,7 +101,42 @@ def get_qvf_file():
             "Invalid artifact. Expected .qvf file."
         )
 
+    if path.stat().st_size == 0:
+        raise ValueError("QVF artifact is empty.")
+
     return path
+
+
+def get_item_details(item):
+    attributes = item.get("resourceAttributes") or {}
+
+    app_id = (
+        item.get("resourceId")
+        or attributes.get("id")
+        or item.get("id")
+    )
+
+    app_name = (
+        item.get("name")
+        or attributes.get("name")
+    )
+
+    space_id = (
+        item.get("spaceId")
+        or attributes.get("spaceId")
+    )
+
+    resource_type = (
+        item.get("resourceType")
+        or attributes.get("resourceType")
+    )
+
+    return {
+        "id": app_id,
+        "name": app_name,
+        "space_id": space_id,
+        "resource_type": resource_type
+    }
 
 
 def get_existing_apps(tenant, token, space_id, app_name):
@@ -110,6 +149,7 @@ def get_existing_apps(tenant, token, space_id, app_name):
     })
 
     next_url = f"{tenant}/api/v1/items?{params}"
+
     matching_apps = []
     visited_urls = set()
 
@@ -123,20 +163,46 @@ def get_existing_apps(tenant, token, space_id, app_name):
 
         result = api_request(next_url, token)
 
-        for item in result.get("data", []):
-            name = item.get("name")
-            item_space = item.get("spaceId")
-            app_id = item.get("resourceId")
+        items = result.get("data", [])
+
+        if not isinstance(items, list):
+            raise RuntimeError(
+                "Unexpected Qlik Items API response."
+            )
+
+        for item in items:
+            details = get_item_details(item)
+
+            if details["name"] != app_name:
+                continue
 
             if (
-                name == app_name
-                and item_space == space_id
-                and app_id
+                details["resource_type"]
+                and details["resource_type"].lower() != "app"
             ):
-                matching_apps.append({
-                    "id": app_id,
-                    "name": name
-                })
+                continue
+
+            if not details["space_id"]:
+                raise RuntimeError(
+                    "An application with the requested name "
+                    "was found, but its Space ID could not be verified. "
+                    "Deployment stopped for safety."
+                )
+
+            if details["space_id"] != space_id:
+                continue
+
+            if not details["id"]:
+                raise RuntimeError(
+                    "Existing application ID could not be verified. "
+                    "Deployment stopped for safety."
+                )
+
+            matching_apps.append({
+                "id": details["id"],
+                "name": details["name"],
+                "space_id": details["space_id"]
+            })
 
         next_link = (
             result.get("links", {})
@@ -144,17 +210,70 @@ def get_existing_apps(tenant, token, space_id, app_name):
             .get("href")
         )
 
-        if next_link and next_link.startswith("/"):
-            next_url = f"{tenant}{next_link}"
+        if not next_link:
+            next_link = result.get("next")
+
+        if next_link:
+            next_url = urljoin(
+                f"{tenant}/",
+                next_link
+            )
         else:
-            next_url = next_link
+            next_url = None
+
+    print(
+        f"Matching applications in selected Space: "
+        f"{len(matching_apps)}"
+    )
 
     return matching_apps
 
 
-def delete_existing_app(tenant, token, app_id):
+def wait_for_app_deletion(
+    tenant,
+    token,
+    space_id,
+    app_name
+):
+    print("\nVerifying application deletion...")
+
+    start_time = time.time()
+
+    while time.time() - start_time < DELETE_WAIT_SECONDS:
+        remaining_apps = get_existing_apps(
+            tenant,
+            token,
+            space_id,
+            app_name
+        )
+
+        if not remaining_apps:
+            print("Deletion verified successfully.")
+            return
+
+        print(
+            "Application still exists. "
+            f"Retrying in {DELETE_POLL_INTERVAL} seconds..."
+        )
+
+        time.sleep(DELETE_POLL_INTERVAL)
+
+    raise RuntimeError(
+        "Application deletion could not be verified. "
+        "Import cancelled."
+    )
+
+
+def delete_existing_app(
+    tenant,
+    token,
+    app_id,
+    space_id,
+    app_name
+):
     print("\nExisting application detected.")
     print(f"Existing App ID: {app_id}")
+    print(f"Verified Target Space ID: {space_id}")
 
     print("Deleting existing application...")
 
@@ -168,12 +287,21 @@ def delete_existing_app(tenant, token, app_id):
 
     print("Delete request completed.")
 
-    # Wait for Qlik Cloud to process deletion.
-    print("Waiting for deletion processing...")
-    time.sleep(10)
+    wait_for_app_deletion(
+        tenant,
+        token,
+        space_id,
+        app_name
+    )
 
 
-def import_qvf(tenant, token, qvf_file, space_id, app_name):
+def import_qvf(
+    tenant,
+    token,
+    qvf_file,
+    space_id,
+    app_name
+):
     print("\nImporting QVF artifact...")
 
     params = urllib.parse.urlencode({
@@ -189,6 +317,9 @@ def import_qvf(tenant, token, qvf_file, space_id, app_name):
     with open(qvf_file, "rb") as file:
         qvf_data = file.read()
 
+    if not qvf_data:
+        raise RuntimeError("QVF artifact is empty.")
+
     result = api_request(
         import_url,
         token,
@@ -198,31 +329,41 @@ def import_qvf(tenant, token, qvf_file, space_id, app_name):
     )
 
     attributes = result.get("attributes", {})
-    deployed_app_id = attributes.get("id")
 
-    if not deployed_app_id:
-        deployed_app_id = result.get("id")
+    deployed_app_id = (
+        attributes.get("id")
+        or result.get("id")
+    )
 
     if not deployed_app_id:
         raise RuntimeError(
             "Qlik did not return the imported App ID."
         )
 
-    deployed_app_name = attributes.get(
-        "name",
-        result.get("name", app_name)
+    deployed_app_name = (
+        attributes.get("name")
+        or result.get("name")
+        or app_name
     )
 
     return deployed_app_id, deployed_app_name
 
 
-def write_github_output(app_id, target_space_id, target_env):
+def write_github_output(
+    app_id,
+    target_space_id,
+    target_env
+):
     github_output = os.environ.get("GITHUB_OUTPUT")
 
     if not github_output:
         return
 
-    with open(github_output, "a", encoding="utf-8") as file:
+    with open(
+        github_output,
+        "a",
+        encoding="utf-8"
+    ) as file:
         file.write(f"app_id={app_id}\n")
         file.write(f"target_space_id={target_space_id}\n")
         file.write(f"environment={target_env}\n")
@@ -241,14 +382,15 @@ def deploy_qvf():
         "TARGET_ENV", "CUSTOM"
     ).upper()
 
-    target_space_id = os.environ.get("TARGET_SPACE_ID")
+    target_space_id = os.environ.get(
+        "TARGET_SPACE_ID"
+    )
 
     if not tenant or not token:
         raise RuntimeError(
             "Qlik tenant URL or API Key is missing."
         )
 
-    # Backward compatibility with configured environments.
     if not target_space_id:
         target_space_id = config.get(
             "space_ids", {}
@@ -259,12 +401,28 @@ def deploy_qvf():
             "TARGET_SPACE_ID is missing."
         )
 
+    # Verify configured environment and target Space ID.
+    configured_space_id = config.get(
+        "space_ids", {}
+    ).get(target_env)
+
+    if (
+        configured_space_id
+        and configured_space_id != target_space_id
+    ):
+        raise RuntimeError(
+            "Target Space ID does not match the configured "
+            f"{target_env} environment. Deployment stopped."
+        )
+
     app_name = os.environ.get("APP_NAME")
 
     if not app_name:
         app_name = config["project"]["base_app"]
 
-    if not app_name.strip():
+    app_name = app_name.strip()
+
+    if not app_name:
         raise ValueError(
             "Application name cannot be empty."
         )
@@ -298,16 +456,14 @@ def deploy_qvf():
 
     # STEP 2: Delete existing app, if found.
     if existing_apps:
-        old_app_id = existing_apps[0]["id"]
-
-        print(
-            f"\nExisting application found: {app_name}"
-        )
+        existing_app = existing_apps[0]
 
         delete_existing_app(
             tenant,
             token,
-            old_app_id
+            existing_app["id"],
+            target_space_id,
+            app_name
         )
     else:
         print(
@@ -350,7 +506,8 @@ if __name__ == "__main__":
 
     except urllib.error.HTTPError as error:
         error_body = error.read().decode(
-            "utf-8", errors="replace"
+            "utf-8",
+            errors="replace"
         )
 
         print(f"HTTP Status: {error.code}")
