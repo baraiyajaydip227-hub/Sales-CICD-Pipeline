@@ -8,8 +8,9 @@ from pathlib import Path
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
+
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG_PATH = ROOT / ".github/config/pipeline_config.json"
+CONFIG_PATH = ROOT / ".github" / "config" / "pipeline_config.json"
 
 
 def load_config():
@@ -22,44 +23,59 @@ def load_config():
         return json.load(file)
 
 
-def check_app_privileges(tenant, token, app_id):
-    print("\nChecking Qlik Application Permissions...")
-
-    check_url = f"{tenant}/api/v1/apps/{app_id}"
-
-    check_request = urllib.request.Request(
-        check_url,
+def api_request(url, token, method="GET"):
+    request = urllib.request.Request(
+        url,
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/json"
         },
-        method="GET"
+        method=method
     )
 
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.loads(response.read())
+
+
+def check_app_privileges(tenant, token, app_id, source_space_id=None):
+    print("\nChecking Qlik Application Permissions...")
+
+    check_url = f"{tenant}/api/v1/apps/{app_id}"
+
     try:
-        with urllib.request.urlopen(
-            check_request, timeout=30
-        ) as response:
-            app_info = json.loads(response.read())
+        app_info = api_request(check_url, token)
 
         privileges = app_info.get("privileges", [])
 
         print("App Permission Check:")
         print(f"Available Privileges: {privileges}")
-        print(
-            f"Export Permission: {'export' in privileges}"
-        )
+        print(f"Export Permission: {'export' in privileges}")
 
-        return privileges
+        # Validate source space when Qlik returns the app's space ID.
+        actual_space_id = app_info.get("spaceId")
+
+        if not actual_space_id:
+            actual_space_id = (
+                app_info.get("attributes", {}).get("spaceId")
+            )
+
+        if source_space_id and actual_space_id:
+            if actual_space_id != source_space_id:
+                raise RuntimeError(
+                    "Selected application does not belong "
+                    "to the selected Source Space."
+                )
+
+            print(f"Source Space Validation: {actual_space_id}")
+
+        return app_info
 
     except urllib.error.HTTPError as error:
         error_body = error.read().decode(
             "utf-8", errors="replace"
         )
 
-        print(
-            f"App Permission Check Failed: HTTP {error.code}"
-        )
+        print(f"App Permission Check Failed: HTTP {error.code}")
         print(f"Qlik API Error: {error_body}")
 
         raise RuntimeError(
@@ -67,37 +83,72 @@ def check_app_privileges(tenant, token, app_id):
         )
 
 
+def safe_filename(value):
+    cleaned = "".join(
+        char if char.isalnum() or char in ("-", "_") else "_"
+        for char in value
+    )
+
+    cleaned = cleaned.strip("_")
+
+    if not cleaned:
+        raise ValueError("Application name is invalid for a filename.")
+
+    return cleaned
+
+
 def export_qvf():
     config = load_config()
 
-    tenant = os.environ["QLIK_TENANT_URL"].rstrip("/")
-    token = os.environ["QLIK_ACCESS_TOKEN"]
-    app_id = os.environ["QLIK_APP_ID"]
+    tenant = os.environ.get(
+        "QLIK_TENANT_URL", ""
+    ).rstrip("/")
+
+    token = os.environ.get("QLIK_ACCESS_TOKEN")
+    app_id = os.environ.get("QLIK_APP_ID")
+    app_name = os.environ.get("APP_NAME")
+
+    source_space_id = os.environ.get("SOURCE_SPACE_ID")
+
+    if not tenant or not token:
+        raise RuntimeError(
+            "Qlik tenant URL or API Key is missing."
+        )
 
     if not app_id:
         raise RuntimeError(
-            "Dynamic Base App ID is missing."
+            "Selected Qlik Application ID is missing."
         )
 
-    app_name = config["project"]["base_app"]
+    if not app_name:
+        app_name = config["project"]["base_app"]
 
-    if config["deployment"]["no_data"] is not True:
+    if not app_name.strip():
+        raise RuntimeError("Application name cannot be empty.")
+
+    if config.get("deployment", {}).get("no_data") is not True:
         raise RuntimeError(
-            "No-data export must be enabled."
+            "No-data export must be enabled in pipeline_config.json."
         )
 
-    print("Starting Qlik Cloud QVF export...")
-    print(f"Base Application: {app_name}")
+    print("=" * 55)
+    print("Starting Qlik Cloud QVF Export")
+    print("=" * 55)
+
+    print(f"Application: {app_name}")
+    print(f"Application ID: {app_id}")
+    print(f"Source Space ID: {source_space_id or 'Not supplied'}")
     print("No-Data Export: Enabled")
 
-    # Step 1: Check actual app privileges
-    privileges = check_app_privileges(
+    # STEP 1: Check application permissions and source space
+    check_app_privileges(
         tenant,
         token,
-        app_id
+        app_id,
+        source_space_id
     )
 
-    # Step 2: Start QVF export
+    # STEP 2: Start QVF export
     export_url = (
         f"{tenant}/api/v1/apps/{app_id}/export?NoData=true"
     )
@@ -159,7 +210,7 @@ def export_qvf():
                 "Exported QVF file is empty."
             )
 
-        # Step 3: Save versioned QVF artifact
+        # STEP 3: Create versioned QVF artifact
         version = os.environ.get(
             "GITHUB_RUN_NUMBER", "local"
         )
@@ -179,7 +230,8 @@ def export_qvf():
         )
 
         filename = (
-            f"{app_name}-v{version}-{commit}-{timestamp}.qvf"
+            f"{safe_filename(app_name)}"
+            f"-v{version}-{commit}-{timestamp}.qvf"
         )
 
         output_path = output_dir / filename
@@ -189,6 +241,7 @@ def export_qvf():
         print(f"Artifact: {filename}")
         print(f"Size: {len(qvf_data)} bytes")
 
+        # STEP 4: Write GitHub Actions output
         github_output = os.environ.get("GITHUB_OUTPUT")
 
         if github_output:
@@ -201,10 +254,11 @@ def export_qvf():
                     f"qvf_path=dist/{filename}\n"
                 )
 
+        print("\nQVF export completed successfully.")
+
     except urllib.error.HTTPError as error:
         error_body = error.read().decode(
-            "utf-8",
-            errors="replace"
+            "utf-8", errors="replace"
         )
 
         print(f"HTTP Status: {error.code}")
@@ -227,5 +281,5 @@ if __name__ == "__main__":
         export_qvf()
 
     except Exception as error:
-        print(f"ERROR: {error}")
+        print(f"\nERROR: {error}")
         sys.exit(1)
