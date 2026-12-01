@@ -1,0 +1,35 @@
+
+name: Discover Qlik Spaces and Apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_space_id:
+        description: "Source Shared Space ID (Leave blank to list all spaces)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    name: Discover Qlik Spaces and Apps
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Discover Spaces and Apps
+        env:
+          QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
+          QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_ACCESS_TOKEN }}
+          SOURCE_SPACE_ID: ${{ inputs.source_space_id }}
+        run: |
+          python .github/scripts/get_space_apps.py
