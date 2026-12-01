@@ -78,7 +78,8 @@ jobs:
 
           required = [
               "target_env: ${{ steps.validate_inputs.outputs.target_env }}",
-              "TARGET_ENV: ${{ needs.build-qvf.outputs.target_env }}"
+              "TARGET_ENV: ${{ needs.build-qvf.outputs.target_env }}",
+              "name: ${{ needs.build-qvf.outputs.target_env }}"
           ]
 
           for item in required:
@@ -88,11 +89,32 @@ jobs:
           print("Target environment output mapping validated.")
           PY
 
+      - name: Validate Approval Environments
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          content = Path(
+              ".github/workflows/qlik-build-deploy.yml"
+          ).read_text(encoding="utf-8")
+
+          if "environment:" not in content:
+              raise SystemExit("GitHub Environment is not configured.")
+
+          if "name: ${{ needs.build-qvf.outputs.target_env }}" not in content:
+              raise SystemExit("Dynamic environment mapping is missing.")
+
+          print("GitHub Environment approval gate mapping validated.")
+          PY
+
       - name: Validation Summary
         if: success()
         run: |
-          echo "Qlik CI/CD validation successful."
+          echo "=================================="
+          echo "QLIK CI/CD VALIDATION SUCCESSFUL"
+          echo "=================================="
           echo "Python syntax: PASSED"
           echo "JSON configuration: PASSED"
           echo "Workflow YAML: PASSED"
-          echo "Target environment mapping: PASSED"
+          echo "Environment mapping: PASSED"
+          echo "Approval gate mapping: PASSED"
