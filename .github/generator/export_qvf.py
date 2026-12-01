@@ -2,11 +2,12 @@
 import json
 import os
 import sys
+import time
 import urllib.request
 import urllib.error
 from pathlib import Path
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlencode, urljoin
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,49 +34,158 @@ def api_request(url, token, method="GET"):
         method=method
     )
 
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.loads(response.read())
+    with urllib.request.urlopen(request, timeout=120) as response:
+        content = response.read()
+
+        if not content:
+            return {}
+
+        return json.loads(content)
 
 
-def check_app_privileges(tenant, token, app_id, source_space_id=None):
+def validate_source_space(tenant, token, app_id, source_space_id):
+    """
+    Verify that the selected application belongs to
+    the selected Shared Source Space.
+    """
+
+    print("\nValidating Selected Application and Source Space...")
+
+    if not source_space_id:
+        raise RuntimeError(
+            "SOURCE_SPACE_ID is required. "
+            "Source Space validation cannot be skipped."
+        )
+
+    query = urlencode({
+        "resourceType": "app",
+        "spaceId": source_space_id,
+        "limit": 100
+    })
+
+    next_url = (
+        f"{tenant}/api/v1/items?{query}"
+    )
+
+    visited_urls = set()
+    matched_app = None
+
+    while next_url:
+        if next_url in visited_urls:
+            raise RuntimeError(
+                "Qlik API pagination returned a repeated URL."
+            )
+
+        visited_urls.add(next_url)
+
+        response = api_request(
+            next_url,
+            token
+        )
+
+        items = response.get("data", [])
+
+        if not isinstance(items, list):
+            raise RuntimeError(
+                "Unexpected response from Qlik Items API."
+            )
+
+        for item in items:
+            attributes = item.get(
+                "resourceAttributes", {}
+            )
+
+            current_app_id = (
+                attributes.get("id")
+                or item.get("id")
+            )
+
+            current_space_id = (
+                attributes.get("spaceId")
+                or item.get("spaceId")
+            )
+
+            if current_app_id == app_id:
+                matched_app = item
+
+                if current_space_id != source_space_id:
+                    raise RuntimeError(
+                        "Source Space mismatch. "
+                        f"Expected: {source_space_id}, "
+                        f"Found: {current_space_id or 'Not returned'}"
+                    )
+
+                break
+
+        if matched_app:
+            break
+
+        next_link = (
+            response.get("links", {})
+            .get("next", {})
+            .get("href")
+        )
+
+        if not next_link:
+            next_link = response.get("next")
+
+        if next_link:
+            next_url = urljoin(
+                f"{tenant}/",
+                next_link
+            )
+        else:
+            next_url = None
+
+    if not matched_app:
+        raise RuntimeError(
+            "Selected Application ID was not found "
+            "inside the selected Source Space. "
+            "Export cancelled."
+        )
+
+    print("Source Space Validation: SUCCESS")
+    print(f"Verified Application ID: {app_id}")
+    print(f"Verified Source Space ID: {source_space_id}")
+
+    return matched_app
+
+
+def check_app_privileges(tenant, token, app_id):
     print("\nChecking Qlik Application Permissions...")
 
-    check_url = f"{tenant}/api/v1/apps/{app_id}"
+    check_url = (
+        f"{tenant}/api/v1/apps/{app_id}"
+    )
 
     try:
-        app_info = api_request(check_url, token)
+        app_info = api_request(
+            check_url,
+            token
+        )
 
-        privileges = app_info.get("privileges", [])
+        privileges = app_info.get(
+            "privileges", []
+        )
 
         print("App Permission Check:")
         print(f"Available Privileges: {privileges}")
-        print(f"Export Permission: {'export' in privileges}")
-
-        # Validate source space when Qlik returns the app's space ID.
-        actual_space_id = app_info.get("spaceId")
-
-        if not actual_space_id:
-            actual_space_id = (
-                app_info.get("attributes", {}).get("spaceId")
-            )
-
-        if source_space_id and actual_space_id:
-            if actual_space_id != source_space_id:
-                raise RuntimeError(
-                    "Selected application does not belong "
-                    "to the selected Source Space."
-                )
-
-            print(f"Source Space Validation: {actual_space_id}")
+        print(
+            f"Export Permission: "
+            f"{'export' in privileges}"
+        )
 
         return app_info
 
     except urllib.error.HTTPError as error:
         error_body = error.read().decode(
-            "utf-8", errors="replace"
+            "utf-8",
+            errors="replace"
         )
 
-        print(f"App Permission Check Failed: HTTP {error.code}")
+        print(
+            f"App Permission Check Failed: HTTP {error.code}"
+        )
         print(f"Qlik API Error: {error_body}")
 
         raise RuntimeError(
@@ -92,7 +202,9 @@ def safe_filename(value):
     cleaned = cleaned.strip("_")
 
     if not cleaned:
-        raise ValueError("Application name is invalid for a filename.")
+        raise ValueError(
+            "Application name is invalid for a filename."
+        )
 
     return cleaned
 
@@ -107,7 +219,6 @@ def export_qvf():
     token = os.environ.get("QLIK_ACCESS_TOKEN")
     app_id = os.environ.get("QLIK_APP_ID")
     app_name = os.environ.get("APP_NAME")
-
     source_space_id = os.environ.get("SOURCE_SPACE_ID")
 
     if not tenant or not token:
@@ -120,11 +231,18 @@ def export_qvf():
             "Selected Qlik Application ID is missing."
         )
 
+    if not source_space_id:
+        raise RuntimeError(
+            "Selected Source Space ID is missing."
+        )
+
     if not app_name:
         app_name = config["project"]["base_app"]
 
     if not app_name.strip():
-        raise RuntimeError("Application name cannot be empty.")
+        raise RuntimeError(
+            "Application name cannot be empty."
+        )
 
     if config.get("deployment", {}).get("no_data") is not True:
         raise RuntimeError(
@@ -137,18 +255,25 @@ def export_qvf():
 
     print(f"Application: {app_name}")
     print(f"Application ID: {app_id}")
-    print(f"Source Space ID: {source_space_id or 'Not supplied'}")
+    print(f"Source Space ID: {source_space_id}")
     print("No-Data Export: Enabled")
 
-    # STEP 1: Check application permissions and source space
-    check_app_privileges(
+    # STEP 1: Validate application belongs to selected Source Space
+    validate_source_space(
         tenant,
         token,
         app_id,
         source_space_id
     )
 
-    # STEP 2: Start QVF export
+    # STEP 2: Check application permissions
+    check_app_privileges(
+        tenant,
+        token,
+        app_id
+    )
+
+    # STEP 3: Start QVF export
     export_url = (
         f"{tenant}/api/v1/apps/{app_id}/export?NoData=true"
     )
@@ -167,7 +292,8 @@ def export_qvf():
 
     try:
         with urllib.request.urlopen(
-            request, timeout=120
+            request,
+            timeout=120
         ) as response:
             download_url = response.headers.get("Location")
 
@@ -201,7 +327,8 @@ def export_qvf():
         )
 
         with urllib.request.urlopen(
-            download_request, timeout=300
+            download_request,
+            timeout=300
         ) as response:
             qvf_data = response.read()
 
@@ -210,7 +337,7 @@ def export_qvf():
                 "Exported QVF file is empty."
             )
 
-        # STEP 3: Create versioned QVF artifact
+        # STEP 4: Create versioned QVF artifact
         version = os.environ.get(
             "GITHUB_RUN_NUMBER", "local"
         )
@@ -241,8 +368,10 @@ def export_qvf():
         print(f"Artifact: {filename}")
         print(f"Size: {len(qvf_data)} bytes")
 
-        # STEP 4: Write GitHub Actions output
-        github_output = os.environ.get("GITHUB_OUTPUT")
+        # STEP 5: Write GitHub Actions output
+        github_output = os.environ.get(
+            "GITHUB_OUTPUT"
+        )
 
         if github_output:
             with open(
@@ -258,7 +387,8 @@ def export_qvf():
 
     except urllib.error.HTTPError as error:
         error_body = error.read().decode(
-            "utf-8", errors="replace"
+            "utf-8",
+            errors="replace"
         )
 
         print(f"HTTP Status: {error.code}")
