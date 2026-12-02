@@ -1,0 +1,55 @@
+
+name: Refresh Qlik Applications
+
+on:
+  workflow_dispatch:
+
+  push:
+    branches:
+      - main
+    paths:
+      - 'deployment-portal/fetch_apps.py'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  refresh-apps:
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch Qlik Applications
+        env:
+          QLIK_API_KEY: ${{ secrets.QLIK_API_KEY }}
+        run: |
+          python deployment-portal/fetch_apps.py
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Portal
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: deployment-portal
+
+      - name: Deploy Updated Portal
+        id: deployment
+        uses: actions/deploy-pages@v4
