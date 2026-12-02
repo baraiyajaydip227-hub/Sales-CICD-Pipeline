@@ -189,6 +189,7 @@ def api_request(
 
 def get_item_name(item):
     attributes = item.get("resourceAttributes", {})
+
     return (
         attributes.get("name")
         or item.get("name")
@@ -198,6 +199,7 @@ def get_item_name(item):
 
 def get_item_id(item):
     attributes = item.get("resourceAttributes", {})
+
     return (
         attributes.get("id")
         or item.get("id")
@@ -305,6 +307,7 @@ def get_qvf_file():
 
 # ---------------------------------------------------------
 # DELETE APP - SHARED SPACES ONLY
+# SBX / DEV EXISTING LOGIC PRESERVED
 # ---------------------------------------------------------
 
 def delete_existing_shared_app(space_id, app_name):
@@ -349,10 +352,62 @@ def delete_existing_shared_app(space_id, app_name):
 
 
 # ---------------------------------------------------------
+# DELETE TEMPORARY STAGING APP ONLY
+# ---------------------------------------------------------
+
+def delete_staging_app(staging_app_id, staging_name):
+
+    if not staging_app_id:
+        raise RuntimeError(
+            "Staging App ID is missing. Cannot clean up safely."
+        )
+
+    if not staging_name.startswith("__CICD_STAGE__"):
+        raise RuntimeError(
+            "Safety check failed. This is not a staging app."
+        )
+
+    print(
+        f"Deleting temporary staging app: {staging_name}"
+    )
+
+    print(
+        f"Staging App ID: {staging_app_id}"
+    )
+
+    api_request(
+        f"/api/v1/apps/{urllib.parse.quote(staging_app_id, safe='')}",
+        method="DELETE"
+    )
+
+    for attempt in range(30):
+        time.sleep(2)
+
+        try:
+            response = api_request(
+                f"/api/v1/apps/{urllib.parse.quote(staging_app_id, safe='')}"
+            )
+
+        except RuntimeError as error:
+            if "HTTP 404" in str(error):
+                print(
+                    "Temporary staging app deleted successfully."
+                )
+                return
+
+            raise
+
+    raise RuntimeError(
+        "Temporary staging app could not be deleted within timeout."
+    )
+
+
+# ---------------------------------------------------------
 # IMPORT QVF INTO SHARED SPACE
 # ---------------------------------------------------------
 
 def import_qvf(qvf_path, space_id, import_name):
+
     print(f"Importing QVF: {qvf_path}")
     print(f"Import Space : {space_id}")
     print(f"Import Name  : {import_name}")
@@ -388,7 +443,9 @@ def import_qvf(qvf_path, space_id, import_name):
             + json.dumps(response, indent=2)
         )
 
-    print(f"QVF imported successfully. App ID: {app_id}")
+    print(
+        f"QVF imported successfully. App ID: {app_id}"
+    )
 
     return app_id
 
@@ -402,6 +459,7 @@ def publish_to_managed_space(
     target_space_id,
     app_name
 ):
+
     existing_app = find_app_by_name(
         target_space_id,
         app_name
@@ -414,6 +472,7 @@ def publish_to_managed_space(
     )
 
     if existing_app:
+
         target_app_id = get_item_id(existing_app)
 
         if not target_app_id:
@@ -424,7 +483,10 @@ def publish_to_managed_space(
         print(
             f"Existing Managed app found: {target_app_id}"
         )
-        print("Republishing existing Managed app...")
+
+        print(
+            "Republishing existing Managed app..."
+        )
 
         response = api_request(
             endpoint,
@@ -432,7 +494,11 @@ def publish_to_managed_space(
             body={
                 "targetId": target_app_id,
                 "checkOriginAppId": False,
-                "data": "target"
+                "data": "target",
+                "attributes": {
+                    "name": app_name,
+                    "description": ""
+                }
             }
         )
 
@@ -448,8 +514,14 @@ def publish_to_managed_space(
         )
 
     else:
-        print("No existing Managed app found.")
-        print("Publishing new app...")
+
+        print(
+            "No existing Managed app found."
+        )
+
+        print(
+            "Publishing new app..."
+        )
 
         response = api_request(
             endpoint,
@@ -488,6 +560,7 @@ def publish_to_managed_space(
 # ---------------------------------------------------------
 
 def write_github_output(name, value):
+
     output_file = os.getenv("GITHUB_OUTPUT")
 
     if not output_file:
@@ -498,6 +571,7 @@ def write_github_output(name, value):
         "a",
         encoding="utf-8"
     ) as file:
+
         file.write(f"{name}={value}\n")
 
 
@@ -506,24 +580,34 @@ def write_github_output(name, value):
 # ---------------------------------------------------------
 
 def deploy_qvf():
+
     validate_environment()
 
     config = load_config()
+
     validate_deployment_target(config)
 
     qvf_path = get_qvf_file()
 
     print("\n========== QLIK DEPLOYMENT ==========")
+
     print(f"App Name   : {APP_NAME}")
     print(f"Target Env : {TARGET_ENV}")
     print(f"QVF File   : {qvf_path}")
+
     print("=====================================\n")
+
 
     # -----------------------------------------------------
     # SBX / DEV: IMPORT INTO SHARED SPACE
+    # EXISTING LOGIC PRESERVED
     # -----------------------------------------------------
 
     if TARGET_ENV in {"SBX", "DEV"}:
+
+        print(
+            f"Starting {TARGET_ENV} Shared Space deployment."
+        )
 
         delete_existing_shared_app(
             TARGET_SPACE_ID,
@@ -546,10 +630,14 @@ def deploy_qvf():
             imported_app_id
         )
 
-        print("\nShared Space deployment completed.")
+        print(
+            "\nShared Space deployment completed."
+        )
+
 
     # -----------------------------------------------------
-    # UAT / PROD: IMPORT TO DEV SHARED, THEN PUBLISH
+    # UAT / PROD: TEMPORARY STAGING + PUBLISH
+    # ORIGINAL SOURCE APP WILL NOT BE DELETED
     # -----------------------------------------------------
 
     elif TARGET_ENV in {"UAT", "PROD"}:
@@ -560,7 +648,8 @@ def deploy_qvf():
         )
 
         safe_app_name = "".join(
-            character if character.isalnum() or character in "-_"
+            character
+            if character.isalnum() or character in "-_"
             else "_"
             for character in APP_NAME
         )
@@ -570,9 +659,19 @@ def deploy_qvf():
         )
 
         print(
-            "Importing no-data QVF into DEV Shared Space "
-            "for Managed Space publishing."
+            f"\nStarting {TARGET_ENV} Managed Space deployment."
         )
+
+        print(
+            "Original DEV source app will remain unchanged."
+        )
+
+        print(
+            "Creating temporary staging app in DEV Shared Space."
+        )
+
+
+        # STEP 1: IMPORT TEMPORARY STAGING APP
 
         staging_app_id = import_qvf(
             qvf_path,
@@ -580,11 +679,34 @@ def deploy_qvf():
             staging_name
         )
 
+
+        # STEP 2: PUBLISH TO UAT / PROD
+
+        print(
+            f"\nPublishing application to {TARGET_ENV}."
+        )
+
         published_app_id = publish_to_managed_space(
             staging_app_id,
             TARGET_SPACE_ID,
             APP_NAME
         )
+
+
+        # STEP 3: DELETE ONLY TEMPORARY STAGING APP
+        # Runs only after successful publishing.
+
+        print(
+            "\nPublish successful. Cleaning temporary staging app."
+        )
+
+        delete_staging_app(
+            staging_app_id,
+            staging_name
+        )
+
+
+        # STEP 4: GITHUB OUTPUT
 
         write_github_output(
             "staging_app_id",
@@ -601,9 +723,14 @@ def deploy_qvf():
             published_app_id
         )
 
-        print("\nManaged Space deployment completed.")
+        print(
+            f"\n{TARGET_ENV} Managed Space deployment completed."
+        )
 
-    print("\n========== DEPLOYMENT SUCCESS ==========")
+
+    print(
+        "\n========== DEPLOYMENT SUCCESS =========="
+    )
 
 
 # ---------------------------------------------------------
@@ -611,10 +738,15 @@ def deploy_qvf():
 # ---------------------------------------------------------
 
 if __name__ == "__main__":
+
     try:
+
         deploy_qvf()
 
     except Exception as error:
+
         print("\nDEPLOYMENT FAILED")
+
         print(str(error))
+
         sys.exit(1)
