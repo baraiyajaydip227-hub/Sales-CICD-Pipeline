@@ -15,7 +15,6 @@
 :root {
     --teal: #00c7b1;
     --cyan: #00f0d0;
-    --bg: #050a0e;
     --text: #f4ffff;
     --muted: #91a6a9;
 }
@@ -28,10 +27,11 @@ html, body {
 
 body {
     min-height: 100vh;
+    min-height: 100svh;
     display: flex;
     justify-content: center;
     align-items: center;
-    padding: 22px;
+    padding: 12px;
     overflow-x: hidden;
     color: var(--text);
     background:
@@ -140,9 +140,10 @@ body {
     max-width: 780px;
     position: relative;
     z-index: 2;
-    padding: 27px 36px 23px;
+    padding: 17px 30px 13px;
+    margin: auto;
     border-radius: 20px;
-    background: rgba(12, 22, 27, .88);
+    background: rgba(12, 22, 27, .90);
     border: 1px solid rgba(0, 213, 192, .25);
     backdrop-filter: blur(22px);
     -webkit-backdrop-filter: blur(22px);
@@ -185,9 +186,9 @@ body {
 }
 
 .section-title {
-    font-size: 25px;
+    font-size: 23px;
     font-weight: 700;
-    margin: 0 0 7px;
+    margin: 0 0 4px;
     color: #fff;
 }
 
@@ -199,21 +200,21 @@ body {
     border-radius: 4px;
     background: var(--teal);
     box-shadow: 0 0 12px var(--teal);
-    margin-top: 10px;
+    margin-top: 8px;
 }
 
 .subtitle {
-    font-size: 13px;
+    font-size: 12px;
     color: var(--muted);
-    margin: 10px 0 19px;
+    margin: 7px 0 10px;
 }
 
-/* Deployment flow ABOVE the form */
+/* Deployment flow */
 
 .deployment-flow {
     width: 100%;
-    padding: 17px 8px 15px;
-    margin: 0 0 19px;
+    padding: 10px 8px 9px;
+    margin: 0 0 12px;
     border: 1px solid rgba(0,213,192,.15);
     border-radius: 13px;
     background: rgba(0,0,0,.19);
@@ -227,35 +228,65 @@ body {
     width: 100%;
 }
 
+/* Track line exactly aligns with the five icon centers */
+
 .flow-track::before {
     content: "";
     position: absolute;
-    top: 17px;
-    left: 8%;
-    right: 8%;
+    top: 15px;
+    left: 10%;
+    width: 80%;
     height: 2px;
     background: rgba(120,160,160,.22);
     z-index: 0;
 }
 
+/* Progress line */
+
 .flow-progress {
     position: absolute;
-    top: 16px;
-    left: 8%;
+    top: 14px;
+    left: 10%;
     height: 4px;
     width: 0%;
-    max-width: 84%;
+    max-width: 80%;
     border-radius: 5px;
     background: linear-gradient(90deg, #00a99a, #00ffe0);
     box-shadow: 0 0 12px rgba(0,255,224,.75);
     z-index: 1;
     transition: width .75s cubic-bezier(.2,.8,.2,1);
+    overflow: hidden;
 }
+
+/* Moving light */
+
+.flow-progress::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -55px;
+    width: 55px;
+    height: 100%;
+    background: linear-gradient(
+        90deg,
+        transparent,
+        rgba(255,255,255,.95),
+        transparent
+    );
+    animation: movingLight 1.5s linear infinite;
+}
+
+@keyframes movingLight {
+    from { left: -55px; }
+    to { left: 100%; }
+}
+
+/* Moving dot */
 
 .flow-runner {
     position: absolute;
-    top: 11px;
-    left: 8%;
+    top: 9px;
+    left: 10%;
     width: 12px;
     height: 12px;
     border-radius: 50%;
@@ -276,13 +307,13 @@ body {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     min-width: 0;
 }
 
 .flow-icon {
-    width: 36px;
-    height: 36px;
+    width: 32px;
+    height: 32px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -294,8 +325,8 @@ body {
 }
 
 .flow-icon svg {
-    width: 19px;
-    height: 19px;
+    width: 18px;
+    height: 18px;
     fill: currentColor;
 }
 
@@ -316,7 +347,7 @@ body {
 }
 
 .flow-label {
-    font-size: 10px;
+    font-size: 9px;
     color: #81999b;
     font-weight: 700;
     letter-spacing: .5px;
@@ -334,34 +365,38 @@ body {
 }
 
 @keyframes stagePulse {
-    0%, 100% { box-shadow: 0 0 8px rgba(0,213,192,.3); }
-    50% { box-shadow: 0 0 23px rgba(0,213,192,.8); }
+    0%, 100% {
+        box-shadow: 0 0 8px rgba(0,213,192,.3);
+    }
+    50% {
+        box-shadow: 0 0 23px rgba(0,213,192,.8);
+    }
 }
 
 /* Form */
 
 .form-group {
-    margin-bottom: 15px;
+    margin-bottom: 8px;
 }
 
 label {
     display: block;
-    margin-bottom: 7px;
+    margin-bottom: 5px;
     color: #eaf6f5;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 650;
 }
 
 select {
     appearance: auto;
     width: 100%;
-    height: 44px;
+    height: 40px;
     padding: 0 14px;
     border: 1px solid rgba(160,190,190,.23);
     border-radius: 9px;
     background: rgba(255,255,255,.055);
     color: #f5ffff;
-    font-size: 13px;
+    font-size: 12px;
     outline: none;
     cursor: pointer;
     transition: .25s ease;
@@ -385,15 +420,15 @@ select:disabled {
 
 .info {
     color: #91a6a9;
-    font-size: 11px;
-    margin-top: 6px;
+    font-size: 10px;
+    margin-top: 5px;
 }
 
 .app-id {
-    min-height: 42px;
+    min-height: 38px;
     display: flex;
     align-items: center;
-    padding: 10px 13px;
+    padding: 8px 12px;
     border: 1px solid rgba(0,184,169,.17);
     border-radius: 9px;
     background: rgba(0,0,0,.25);
@@ -407,12 +442,12 @@ select:disabled {
 
 button {
     width: 100%;
-    height: 48px;
-    margin-top: 4px;
+    height: 44px;
+    margin-top: 2px;
     border: 1px solid rgba(0,255,225,.4);
     border-radius: 9px;
     color: #001b19;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 800;
     letter-spacing: .5px;
     cursor: pointer;
@@ -470,30 +505,32 @@ button:disabled {
 }
 
 #status {
-    min-height: 17px;
-    margin-top: 13px;
+    min-height: 14px;
+    margin-top: 9px;
     text-align: center;
     color: #9eb8b8;
-    font-size: 11px;
+    font-size: 10px;
     overflow-wrap: anywhere;
 }
 
 .footer {
-    margin-top: 10px;
+    margin-top: 6px;
     text-align: center;
     color: #647d7e;
-    font-size: 10px;
+    font-size: 9px;
     letter-spacing: 1px;
 }
 
+/* Responsive */
+
 @media (max-width: 600px) {
     body {
-        padding: 15px 11px;
+        padding: 12px;
         align-items: flex-start;
     }
 
     .container {
-        padding: 23px 18px;
+        padding: 20px 16px;
         margin: auto 0;
     }
 
@@ -507,20 +544,43 @@ button:disabled {
     }
 
     .flow-icon {
-        width: 31px;
-        height: 31px;
+        width: 30px;
+        height: 30px;
     }
 
     .flow-track::before {
-        top: 15px;
-    }
-
-    .flow-progress {
         top: 14px;
     }
 
+    .flow-progress {
+        top: 13px;
+    }
+
     .flow-runner {
-        top: 9px;
+        top: 8px;
+    }
+}
+
+/* Compact desktop screen */
+
+@media (min-width: 700px) and (max-height: 850px) {
+    .container {
+        padding-top: 14px;
+        padding-bottom: 10px;
+    }
+
+    .deployment-flow {
+        padding-top: 8px;
+        padding-bottom: 7px;
+        margin-bottom: 9px;
+    }
+
+    .form-group {
+        margin-bottom: 7px;
+    }
+
+    .subtitle {
+        margin-bottom: 9px;
     }
 }
 
@@ -552,11 +612,12 @@ button:disabled {
 <main class="container">
 
     <h3 class="section-title">Deploy Qlik Application</h3>
+
     <p class="subtitle">
         Select source space, application and target environment.
     </p>
 
-    <!-- Deployment progress flow -->
+    <!-- Deployment Flow -->
 
     <div class="deployment-flow">
         <div class="flow-track">
@@ -565,7 +626,8 @@ button:disabled {
             <div class="flow-runner" id="flowRunner"></div>
 
             <!-- GitHub -->
-            <div class="flow-stage" id="stageGithub">
+
+            <div class="flow-stage active" id="stageGithub">
                 <div class="flow-icon">
                     <svg viewBox="0 0 24 24" aria-label="GitHub">
                         <path class="github-path" d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.76-.24.76-.54v-2.1c-3.1.67-3.76-1.32-3.76-1.32-.5-1.29-1.24-1.63-1.24-1.63-1.01-.69.08-.68.08-.68 1.12.08 1.71 1.15 1.71 1.15 1 1.7 2.62 1.21 3.26.93.1-.72.39-1.21.71-1.49-2.47-.28-5.07-1.24-5.07-5.5 0-1.22.44-2.22 1.15-3-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.6 0c2.14-1.45 3.08-1.15 3.08-1.15.61 1.54.23 2.68.11 2.96.72.78 1.15 1.78 1.15 3 0 4.27-2.6 5.21-5.08 5.49.4.35.76 1.02.76 2.06v3.05c0 .3.2.65.77.54A11.2 11.2 0 0 0 12 .8Z"/>
@@ -575,6 +637,7 @@ button:disabled {
             </div>
 
             <!-- Source -->
+
             <div class="flow-stage" id="stageSource">
                 <div class="flow-icon">
                     <svg viewBox="0 0 24 24">
@@ -585,6 +648,7 @@ button:disabled {
             </div>
 
             <!-- Application -->
+
             <div class="flow-stage" id="stageApp">
                 <div class="flow-icon">
                     <svg viewBox="0 0 24 24">
@@ -595,6 +659,7 @@ button:disabled {
             </div>
 
             <!-- Target -->
+
             <div class="flow-stage" id="stageTarget">
                 <div class="flow-icon">
                     <svg viewBox="0 0 24 24">
@@ -605,8 +670,9 @@ button:disabled {
             </div>
 
             <!-- Qlik -->
+
             <div class="flow-stage" id="stageQlik">
-                <div class="flow-icon" style="font-size:15px;font-weight:900;letter-spacing:-1px;">
+                <div class="flow-icon" style="font-size:15px;font-weight:900;">
                     Q
                 </div>
                 <span class="flow-label">QLIK</span>
@@ -615,23 +681,27 @@ button:disabled {
         </div>
     </div>
 
-    <!-- Deployment form -->
+    <!-- Deployment Form -->
 
     <div class="form-group">
         <label for="sourceSpace">Source Space</label>
+
         <select id="sourceSpace">
             <option value="">Select Source Space</option>
             <option value="6b07e76a3cb3d1a70bf4f769">SBX</option>
             <option value="6b07e72749b620f2cf60c3fd">DEV</option>
         </select>
+
         <div class="info">Allowed Source: SBX and DEV</div>
     </div>
 
     <div class="form-group">
         <label for="appName">Qlik Application</label>
+
         <select id="appName" disabled>
             <option value="">Select Source Space First</option>
         </select>
+
         <div class="info">
             Applications are loaded automatically from Qlik Cloud.
         </div>
@@ -639,6 +709,7 @@ button:disabled {
 
     <div class="form-group">
         <label>Selected Application ID</label>
+
         <div class="app-id" id="appId">
             Application ID will appear automatically.
         </div>
@@ -646,6 +717,7 @@ button:disabled {
 
     <div class="form-group">
         <label for="targetSpace">Target Space</label>
+
         <select id="targetSpace">
             <option value="">Select Target Space</option>
             <option value="6b07e76a3cb3d1a70bf4f769">SBX</option>
@@ -653,6 +725,7 @@ button:disabled {
             <option value="6b07e77c3cb3d1a70bf4f770">UAT</option>
             <option value="6b07e78f6a136a0488dd9408">PROD</option>
         </select>
+
         <div class="info">
             Available Targets: SBX, DEV, UAT and PROD
         </div>
@@ -683,7 +756,7 @@ const GITHUB_REPO = "Sales-CICD-Pipeline";
 
 let appsData = null;
 
-/* Flow progress based on form selections */
+/* Deployment Flow */
 
 function updateFlow() {
     const hasSource = !!sourceSpace.value;
@@ -699,49 +772,42 @@ function updateFlow() {
         document.getElementById("stageQlik")
     ];
 
-    stages.forEach(stage => {
+    // Step positions match the exact center of each icon.
+    // Initial: GitHub
+    // Source selected: Source
+    // Application selected: Application
+    // Target selected: Qlik
+
+    let currentStep = 0;
+
+    if (hasSource) currentStep = 1;
+    if (hasApp) currentStep = 2;
+    if (hasTarget) currentStep = 4;
+
+    stages.forEach((stage, index) => {
         stage.classList.remove("active", "completed");
+
+        if (index < currentStep) {
+            stage.classList.add("completed");
+        } else if (index === currentStep) {
+            stage.classList.add("active");
+        }
     });
 
-    // GitHub is the starting point
-    stages[0].classList.add("completed");
+    const positions = [10, 30, 50, 70, 90];
+    const position = positions[currentStep];
 
-    let progress = 0;
-
-    if (hasSource) {
-        stages[1].classList.add("completed");
-        progress = 25;
-    } else {
-        stages[1].classList.add("active");
-    }
-
-    if (hasApp) {
-        stages[2].classList.add("completed");
-        progress = 50;
-    } else if (hasSource) {
-        stages[2].classList.add("active");
-    }
-
-    if (hasTarget) {
-        stages[3].classList.add("completed");
-        progress = 75;
-    } else if (hasApp) {
-        stages[3].classList.add("active");
-    }
-
-    if (hasSource && hasApp && hasTarget) {
-        stages[4].classList.add("active");
-        progress = 84;
-    }
+    // Progress line starts at GitHub center (10%)
+    const progressWidth = position - positions[0];
 
     document.getElementById("flowProgress").style.width =
-        progress + "%";
+        progressWidth + "%";
 
     document.getElementById("flowRunner").style.left =
-        (8 + progress) + "%";
+        position + "%";
 }
 
-/* Load Qlik applications */
+/* Load Qlik Applications */
 
 async function loadApplications() {
     try {
@@ -877,14 +943,15 @@ targetSpace.addEventListener("change", function() {
     updateFlow();
 });
 
-/* Enable deployment button */
+/* Enable Deployment Button */
 
 function updateDeploymentButton() {
     const source = sourceSpace.value;
     const target = targetSpace.value;
     const app = appName.value;
 
-    const sameSpace = source !== "" && source === target;
+    const sameSpace =
+        source !== "" && source === target;
 
     deployBtn.disabled =
         !source || !target || !app || sameSpace;
@@ -920,8 +987,8 @@ function runDeployment() {
         target_space_id: targetSpace.value
     };
 
-    const title = "[PORTAL DEPLOY] " +
-        selectedApp.textContent;
+    const title =
+        "[PORTAL DEPLOY] " + selectedApp.textContent;
 
     const body = JSON.stringify(requestData, null, 2);
 
@@ -937,6 +1004,8 @@ function runDeployment() {
 }
 
 deployBtn.addEventListener("click", runDeployment);
+
+/* Initial load */
 
 loadApplications();
 updateFlow();
