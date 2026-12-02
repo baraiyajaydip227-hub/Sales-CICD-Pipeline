@@ -2,387 +2,529 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Deploy Qlik Application</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deploy Qlik Application</title>
 
-    <style>
-        * {
-            box-sizing: border-box;
-            font-family: "Segoe UI", Arial, sans-serif;
-        }
+<style>
+* {
+    box-sizing: border-box;
+    font-family: "Segoe UI", Arial, sans-serif;
+}
 
-        :root {
-            --glass: rgba(255, 255, 255, 0.10);
-            --glass-border: rgba(255, 255, 255, 0.23);
-            --text: #ffffff;
-            --muted: rgba(255, 255, 255, 0.70);
-            --accent: #8b9cff;
-        }
+:root {
+    --qlik-teal: #00b8a9;
+    --qlik-cyan: #00d5c0;
+    --bg: #05090d;
+    --glass: rgba(14, 23, 29, 0.88);
+    --border: rgba(0, 213, 192, 0.22);
+    --text: #f4f8f8;
+    --muted: #9aaeb2;
+}
 
-        html, body {
-            width: 100%;
-            min-height: 100%;
-            margin: 0;
-        }
+html, body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+}
 
-        body {
-            min-height: 100vh;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            padding: 35px 20px;
-            overflow-x: hidden;
-            color: var(--text);
-            background: linear-gradient(
-                -45deg,
-                #090e2c,
-                #172554,
-                #312e81,
-                #164e63,
-                #111827
-            );
-            background-size: 400% 400%;
-            animation: backgroundMove 16s ease infinite;
-            position: relative;
-        }
+body {
+    min-height: 100svh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+    position: relative;
+    color: var(--text);
+    background:
+        radial-gradient(ellipse at 15% 20%, #123331 0%, transparent 42%),
+        radial-gradient(ellipse at 85% 80%, #102b32 0%, transparent 45%),
+        linear-gradient(135deg, #05090d, #0b1218 55%, #05090d);
+}
 
-        @keyframes backgroundMove {
-            0% { background-position: 0% 50%; }
-            50% { background-position: 100% 50%; }
-            100% { background-position: 0% 50%; }
-        }
+/* Ambient background glow */
 
-        /* Animated background lights */
+.glow {
+    position: fixed;
+    width: 330px;
+    height: 330px;
+    border-radius: 50%;
+    filter: blur(100px);
+    opacity: 0.18;
+    pointer-events: none;
+    z-index: 0;
+}
 
-        body::before,
-        body::after {
-            content: "";
-            position: fixed;
-            width: 420px;
-            height: 420px;
-            border-radius: 50%;
-            filter: blur(90px);
-            opacity: 0.38;
-            pointer-events: none;
-            z-index: 0;
-        }
+.glow.one {
+    background: #00c9b7;
+    top: -150px;
+    left: -100px;
+    animation: glowOne 12s ease-in-out infinite alternate;
+}
 
-        body::before {
-            background: #6366f1;
-            top: -120px;
-            left: -100px;
-            animation: floatOne 12s ease-in-out infinite alternate;
-        }
+.glow.two {
+    background: #087f8c;
+    bottom: -170px;
+    right: -100px;
+    animation: glowTwo 15s ease-in-out infinite alternate;
+}
 
-        body::after {
-            background: #06b6d4;
-            bottom: -150px;
-            right: -100px;
-            animation: floatTwo 14s ease-in-out infinite alternate;
-        }
+@keyframes glowOne {
+    to { transform: translate(180px, 150px); }
+}
 
-        @keyframes floatOne {
-            from {
-                transform: translate(0, 0) scale(1);
-            }
-            to {
-                transform: translate(160px, 130px) scale(1.25);
-            }
-        }
+@keyframes glowTwo {
+    to { transform: translate(-160px, -130px); }
+}
 
-        @keyframes floatTwo {
-            from {
-                transform: translate(0, 0) scale(1);
-            }
-            to {
-                transform: translate(-150px, -120px) scale(1.3);
-            }
-        }
+/* Background deployment pipeline */
 
-        .background-orb {
-            position: fixed;
-            width: 180px;
-            height: 180px;
-            border-radius: 50%;
-            background: rgba(168, 85, 247, 0.35);
-            filter: blur(65px);
-            top: 45%;
-            left: 70%;
-            pointer-events: none;
-            z-index: 0;
-            animation: orbMove 10s ease-in-out infinite alternate;
-        }
+.pipeline {
+    position: fixed;
+    z-index: 0;
+    left: 50%;
+    bottom: 25px;
+    transform: translateX(-50%);
+    width: min(780px, 90vw);
+    opacity: 0.55;
+    pointer-events: none;
+}
 
-        @keyframes orbMove {
-            from {
-                transform: translate(-50px, -40px);
-            }
-            to {
-                transform: translate(70px, 60px);
-            }
-        }
+.pipeline-line {
+    height: 2px;
+    width: 100%;
+    position: absolute;
+    top: 13px;
+    left: 0;
+    background: linear-gradient(
+        90deg,
+        transparent,
+        rgba(0,184,169,0.55),
+        rgba(0,213,192,0.8),
+        rgba(0,184,169,0.55),
+        transparent
+    );
+}
 
-        /* Main glass card */
+.pipeline-progress {
+    position: absolute;
+    top: 10px;
+    left: 0;
+    width: 70px;
+    height: 7px;
+    border-radius: 10px;
+    background: #00ffe1;
+    box-shadow:
+        0 0 8px #00ffe1,
+        0 0 20px #00b8a9;
+    animation: flowMove 5s linear infinite;
+}
 
-        .container {
-            position: relative;
-            z-index: 1;
-            width: 100%;
-            max-width: 760px;
-            padding: 42px;
-            border-radius: 25px;
-            background: var(--glass);
-            border: 1px solid var(--glass-border);
-            backdrop-filter: blur(25px);
-            -webkit-backdrop-filter: blur(25px);
-            box-shadow:
-                0 25px 70px rgba(0, 0, 0, 0.30),
-                inset 0 1px 1px rgba(255, 255, 255, 0.15);
-            animation: cardAppear 0.9s ease both;
-        }
+@keyframes flowMove {
+    from { left: 0; }
+    to { left: calc(100% - 70px); }
+}
 
-        @keyframes cardAppear {
-            from {
-                opacity: 0;
-                transform: translateY(35px) scale(0.97);
-            }
-            to {
-                opacity: 1;
-                transform: translateY(0) scale(1);
-            }
-        }
+.pipeline-stages {
+    display: flex;
+    justify-content: space-between;
+    position: relative;
+}
 
-        .container::before {
-            content: "";
-            position: absolute;
-            inset: 0;
-            border-radius: inherit;
-            padding: 1px;
-            background: linear-gradient(
-                135deg,
-                rgba(255,255,255,0.55),
-                transparent 40%,
-                rgba(129,140,248,0.35)
-            );
-            -webkit-mask:
-                linear-gradient(#fff 0 0) content-box,
-                linear-gradient(#fff 0 0);
-            -webkit-mask-composite: xor;
-            mask-composite: exclude;
-            pointer-events: none;
-        }
+.stage {
+    display: flex;
+    align-items: center;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 45px;
+}
 
-        .section-title {
-            font-size: 29px;
-            font-weight: 700;
-            letter-spacing: 0.2px;
-            margin: 0 0 10px;
-            color: #ffffff;
-        }
+.stage-dot {
+    width: 27px;
+    height: 27px;
+    border-radius: 50%;
+    background: #0b1d20;
+    border: 2px solid var(--qlik-teal);
+    box-shadow: 0 0 12px rgba(0,213,192,0.25);
+    position: relative;
+}
 
-        .subtitle {
-            font-size: 14px;
-            color: var(--muted);
-            margin: 0 0 35px;
-            line-height: 1.6;
-        }
+.stage-dot::after {
+    content: "";
+    position: absolute;
+    inset: 6px;
+    border-radius: 50%;
+    background: var(--qlik-cyan);
+    animation: nodePulse 2s ease-in-out infinite;
+}
 
-        .form-group {
-            margin-bottom: 25px;
-        }
+.stage:nth-child(2) .stage-dot::after {
+    animation-delay: .4s;
+}
 
-        label {
-            display: block;
-            margin-bottom: 10px;
-            font-size: 14px;
-            font-weight: 650;
-            color: #ffffff;
-        }
+.stage:nth-child(3) .stage-dot::after {
+    animation-delay: .8s;
+}
 
-        select {
-            appearance: auto;
-            width: 100%;
-            padding: 15px 16px;
-            border: 1px solid rgba(255,255,255,0.25);
-            border-radius: 12px;
-            font-size: 14px;
-            color: #ffffff;
-            background: rgba(255,255,255,0.09);
-            outline: none;
-            transition: all 0.3s ease;
-            cursor: pointer;
-        }
+.stage:nth-child(4) .stage-dot::after {
+    animation-delay: 1.2s;
+}
 
-        select option {
-            color: #172554;
-            background: #ffffff;
-        }
+@keyframes nodePulse {
+    0%, 100% {
+        opacity: .45;
+        transform: scale(.75);
+    }
+    50% {
+        opacity: 1;
+        transform: scale(1.1);
+    }
+}
 
-        select:hover {
-            background: rgba(255,255,255,0.14);
-            border-color: rgba(255,255,255,0.5);
-        }
+.stage span {
+    color: #9bb8b8;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 2px;
+}
 
-        select:focus {
-            border-color: #a5b4fc;
-            box-shadow: 0 0 0 3px rgba(129,140,248,0.18);
-        }
+/* Main glass panel */
 
-        select:disabled {
-            opacity: 0.55;
-            cursor: not-allowed;
-        }
+.container {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    max-width: 720px;
+    padding: 27px 34px 22px;
+    border-radius: 20px;
+    background: var(--glass);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    box-shadow:
+        0 22px 65px rgba(0,0,0,.55),
+        inset 0 1px 0 rgba(255,255,255,.06),
+        0 0 35px rgba(0,184,169,.07);
+    animation: panelEnter .7s ease both;
+}
 
-        .info {
-            font-size: 12px;
-            color: var(--muted);
-            margin-top: 9px;
-            line-height: 1.5;
-        }
+@keyframes panelEnter {
+    from {
+        opacity: 0;
+        transform: translateY(20px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
 
-        .app-id {
-            padding: 15px;
-            border: 1px solid rgba(255,255,255,0.18);
-            border-radius: 12px;
-            background: rgba(0,0,0,0.13);
-            font-size: 12px;
-            color: #dbeafe;
-            word-break: break-all;
-            line-height: 1.6;
-        }
+.container::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(
+        135deg,
+        rgba(0,213,192,.45),
+        transparent 40%,
+        rgba(0,184,169,.15)
+    );
+    -webkit-mask:
+        linear-gradient(#fff 0 0) content-box,
+        linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+}
 
-        /* Animated deployment button */
+.section-title {
+    font-size: 25px;
+    font-weight: 700;
+    margin: 0 0 6px;
+    color: #ffffff;
+    letter-spacing: .2px;
+}
 
-        button {
-            position: relative;
-            isolation: isolate;
-            overflow: hidden;
-            width: 100%;
-            padding: 17px;
-            margin-top: 8px;
-            border: 1px solid rgba(255,255,255,0.30);
-            border-radius: 13px;
-            background: linear-gradient(
-                110deg,
-                #6366f1,
-                #818cf8,
-                #06b6d4
-            );
-            background-size: 200% 200%;
-            color: #ffffff;
-            font-size: 16px;
-            font-weight: 700;
-            letter-spacing: 0.4px;
-            cursor: pointer;
-            box-shadow: 0 8px 25px rgba(99,102,241,0.30);
-            transition:
-                transform 0.3s ease,
-                box-shadow 0.3s ease,
-                opacity 0.3s ease;
-            animation: buttonGradient 5s ease infinite;
-        }
+.section-title::after {
+    content: "";
+    display: block;
+    width: 48px;
+    height: 3px;
+    border-radius: 5px;
+    margin-top: 10px;
+    background: var(--qlik-teal);
+    box-shadow: 0 0 12px rgba(0,213,192,.7);
+}
 
-        @keyframes buttonGradient {
-            0% { background-position: 0% 50%; }
-            50% { background-position: 100% 50%; }
-            100% { background-position: 0% 50%; }
-        }
+.subtitle {
+    color: var(--muted);
+    font-size: 13px;
+    margin: 10px 0 23px;
+}
 
-        button::before {
-            content: "";
-            position: absolute;
-            top: 0;
-            left: -120%;
-            width: 70%;
-            height: 100%;
-            background: linear-gradient(
-                100deg,
-                transparent,
-                rgba(255,255,255,0.35),
-                transparent
-            );
-            transform: skewX(-20deg);
-            transition: left 0.7s ease;
-            z-index: -1;
-        }
+.form-group {
+    margin-bottom: 16px;
+}
 
-        button:not(:disabled):hover {
-            transform: translateY(-3px);
-            box-shadow: 0 14px 35px rgba(99,102,241,0.48);
-        }
+label {
+    display: block;
+    margin-bottom: 7px;
+    font-size: 13px;
+    font-weight: 650;
+    color: #e8f4f3;
+}
 
-        button:not(:disabled):hover::before {
-            left: 140%;
-        }
+select {
+    appearance: auto;
+    width: 100%;
+    height: 45px;
+    padding: 0 14px;
+    border: 1px solid rgba(155,190,190,.22);
+    border-radius: 9px;
+    background: rgba(255,255,255,.055);
+    color: #f3ffff;
+    font-size: 13px;
+    outline: none;
+    cursor: pointer;
+    transition: .25s ease;
+}
 
-        button:not(:disabled):active {
-            transform: scale(0.98);
-        }
+select option {
+    color: #172b2c;
+    background: #ffffff;
+}
 
-        button:disabled {
-            background: rgba(148,163,184,0.35);
-            border-color: rgba(255,255,255,0.10);
-            color: rgba(255,255,255,0.55);
-            box-shadow: none;
-            cursor: not-allowed;
-            animation: none;
-        }
+select:hover {
+    border-color: rgba(0,213,192,.65);
+    background: rgba(0,213,192,.07);
+}
 
-        #status {
-            margin-top: 22px;
-            text-align: center;
-            font-size: 13px;
-            color: #dbeafe;
-            overflow-wrap: anywhere;
-            min-height: 20px;
-        }
+select:focus {
+    border-color: var(--qlik-teal);
+    box-shadow: 0 0 0 3px rgba(0,184,169,.12);
+}
 
-        .footer {
-            text-align: center;
-            font-size: 11px;
-            color: rgba(255,255,255,0.48);
-            margin-top: 28px;
-        }
+select:disabled {
+    opacity: .48;
+    cursor: not-allowed;
+}
 
-        @media(max-width: 600px) {
-            body {
-                padding: 18px 12px;
-            }
+.info {
+    color: #91a9aa;
+    font-size: 11px;
+    margin-top: 6px;
+}
 
-            .container {
-                padding: 25px 20px;
-                border-radius: 19px;
-            }
+.app-id {
+    min-height: 43px;
+    display: flex;
+    align-items: center;
+    padding: 10px 13px;
+    border: 1px solid rgba(0,184,169,.17);
+    border-radius: 9px;
+    background: rgba(0,0,0,.25);
+    color: #b9e9e4;
+    font-size: 11px;
+    line-height: 1.5;
+    word-break: break-all;
+}
 
-            .section-title {
-                font-size: 24px;
-            }
+/* Run deployment button */
 
-            .subtitle {
-                margin-bottom: 27px;
-            }
+button {
+    width: 100%;
+    height: 49px;
+    margin-top: 3px;
+    border: 1px solid rgba(0,255,225,.4);
+    border-radius: 9px;
+    color: #001b19;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: .5px;
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(
+        100deg,
+        #00a99a,
+        #00dfc4,
+        #00a99a
+    );
+    background-size: 200% 100%;
+    box-shadow: 0 5px 20px rgba(0,184,169,.2);
+    transition: transform .25s ease, box-shadow .25s ease;
+    animation: buttonFlow 4s linear infinite;
+}
 
-            .form-group {
-                margin-bottom: 21px;
-            }
-        }
+@keyframes buttonFlow {
+    to { background-position: 200% 0; }
+}
 
-        @media (prefers-reduced-motion: reduce) {
-            *,
-            *::before,
-            *::after {
-                animation-duration: 0.01ms !important;
-                animation-iteration-count: 1 !important;
-                scroll-behavior: auto !important;
-            }
-        }
-    </style>
+button::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -100%;
+    width: 60%;
+    height: 100%;
+    background: linear-gradient(
+        90deg,
+        transparent,
+        rgba(255,255,255,.55),
+        transparent
+    );
+    transform: skewX(-20deg);
+    transition: left .65s ease;
+}
+
+button:not(:disabled):hover {
+    transform: translateY(-2px);
+    box-shadow:
+        0 8px 28px rgba(0,213,192,.38),
+        0 0 12px rgba(0,213,192,.15);
+}
+
+button:not(:disabled):hover::before {
+    left: 140%;
+}
+
+button:not(:disabled):active {
+    transform: scale(.985);
+}
+
+button:disabled {
+    color: #91a1a1;
+    background: #253333;
+    border-color: #344747;
+    box-shadow: none;
+    cursor: not-allowed;
+    animation: none;
+}
+
+#status {
+    min-height: 17px;
+    margin-top: 13px;
+    text-align: center;
+    color: #9eb8b8;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.footer {
+    margin-top: 13px;
+    text-align: center;
+    color: #647d7e;
+    font-size: 10px;
+    letter-spacing: 1px;
+}
+
+/* Responsive */
+
+@media (max-height: 760px) and (min-width: 601px) {
+    .container {
+        padding-top: 19px;
+        padding-bottom: 16px;
+    }
+
+    .subtitle {
+        margin-bottom: 16px;
+    }
+
+    .form-group {
+        margin-bottom: 11px;
+    }
+
+    select {
+        height: 41px;
+    }
+
+    button {
+        height: 44px;
+    }
+
+    .footer {
+        margin-top: 8px;
+    }
+
+    .pipeline {
+        bottom: 10px;
+    }
+}
+
+@media (max-width: 600px) {
+    html, body {
+        height: 100%;
+        overflow-y: auto;
+    }
+
+    body {
+        min-height: 100svh;
+        padding: 18px 12px 90px;
+    }
+
+    .container {
+        padding: 24px 19px;
+        border-radius: 16px;
+    }
+
+    .section-title {
+        font-size: 22px;
+    }
+
+    .pipeline {
+        bottom: 12px;
+        width: 85vw;
+    }
+
+    .stage span {
+        font-size: 8px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+    }
+}
+</style>
 </head>
 
 <body>
 
-<div class="background-orb"></div>
+<div class="glow one"></div>
+<div class="glow two"></div>
+
+<!-- Animated deployment flow background -->
+<div class="pipeline">
+    <div class="pipeline-line"></div>
+    <div class="pipeline-progress"></div>
+
+    <div class="pipeline-stages">
+        <div class="stage">
+            <div class="stage-dot"></div>
+            <span>SBX</span>
+        </div>
+
+        <div class="stage">
+            <div class="stage-dot"></div>
+            <span>DEV</span>
+        </div>
+
+        <div class="stage">
+            <div class="stage-dot"></div>
+            <span>UAT</span>
+        </div>
+
+        <div class="stage">
+            <div class="stage-dot"></div>
+            <span>PROD</span>
+        </div>
+    </div>
+</div>
 
 <div class="container">
 
@@ -441,239 +583,210 @@
     </div>
 
     <button id="deployBtn" disabled>
-        Run Deployment
+        RUN DEPLOYMENT
     </button>
 
     <div id="status">Loading Qlik Applications...</div>
 
     <div class="footer">
-        Secure deployment request
+        SECURE APPLICATION DEPLOYMENT
     </div>
 
 </div>
 
 <script>
+const sourceSpace = document.getElementById("sourceSpace");
+const appName = document.getElementById("appName");
+const appId = document.getElementById("appId");
+const targetSpace = document.getElementById("targetSpace");
+const deployBtn = document.getElementById("deployBtn");
+const status = document.getElementById("status");
 
-    const sourceSpace = document.getElementById("sourceSpace");
-    const appName = document.getElementById("appName");
-    const appId = document.getElementById("appId");
-    const targetSpace = document.getElementById("targetSpace");
-    const deployBtn = document.getElementById("deployBtn");
-    const status = document.getElementById("status");
+const APPS_JSON_URL = "./apps.json";
 
-    const APPS_JSON_URL = "./apps.json";
+const GITHUB_OWNER = "baraiyajaydip227-hub";
+const GITHUB_REPO = "Sales-CICD-Pipeline";
 
-    const GITHUB_OWNER = "baraiyajaydip227-hub";
-    const GITHUB_REPO = "Sales-CICD-Pipeline";
+let appsData = null;
 
-    let appsData = null;
+async function loadApplications() {
+    try {
+        status.textContent = "Loading Qlik Applications...";
 
-    async function loadApplications() {
-
-        try {
-
-            status.textContent = "Loading Qlik Applications...";
-
-            const response = await fetch(
-                APPS_JSON_URL + "?t=" + Date.now(),
-                { cache: "no-store" }
-            );
-
-            if (!response.ok) {
-                throw new Error("Unable to load apps.json.");
-            }
-
-            appsData = await response.json();
-
-            if (!appsData.spaces) {
-                throw new Error("Invalid application data.");
-            }
-
-            status.textContent = "Qlik Applications loaded successfully.";
-
-        } catch (error) {
-
-            appsData = null;
-            status.textContent = "ERROR: " + error.message;
-
-        }
-
-        updateDeploymentButton();
-    }
-
-    sourceSpace.addEventListener("change", function () {
-
-        appName.innerHTML =
-            '<option value="">Select Application</option>';
-
-        appName.disabled = true;
-
-        appId.textContent =
-            "Application ID will appear automatically.";
-
-        if (!sourceSpace.value) {
-
-            status.textContent = "Select Source Space";
-            updateDeploymentButton();
-            return;
-        }
-
-        if (!appsData) {
-
-            status.textContent =
-                "Application data unavailable. Refresh the page.";
-
-            updateDeploymentButton();
-            return;
-        }
-
-        const selectedSpace = Object.values(
-            appsData.spaces
-        ).find(space =>
-            space.spaceId === sourceSpace.value
+        const response = await fetch(
+            APPS_JSON_URL + "?t=" + Date.now(),
+            { cache: "no-store" }
         );
 
-        if (!selectedSpace) {
-
-            status.textContent =
-                "No data found for selected Source Space.";
-
-            updateDeploymentButton();
-            return;
+        if (!response.ok) {
+            throw new Error("Unable to load apps.json.");
         }
 
-        const applications = selectedSpace.applications || [];
+        appsData = await response.json();
 
-        if (applications.length === 0) {
-
-            appName.innerHTML =
-                '<option value="">No Applications Found</option>';
-
-            status.textContent =
-                "No applications available in selected Space.";
-
-            updateDeploymentButton();
-            return;
+        if (!appsData.spaces) {
+            throw new Error("Invalid application data.");
         }
 
-        applications.forEach(function (app) {
+        status.textContent = "Qlik Applications loaded successfully.";
 
-            const option = document.createElement("option");
-
-            option.value = app.id;
-            option.textContent = app.name;
-            option.dataset.appId = app.id;
-
-            appName.appendChild(option);
-
-        });
-
-        appName.disabled = false;
-
-        status.textContent =
-            applications.length + " applications loaded successfully.";
-
-        updateDeploymentButton();
-    });
-
-    appName.addEventListener("change", function () {
-
-        const selectedApp = appName.options[
-            appName.selectedIndex
-        ];
-
-        appId.textContent =
-            selectedApp && selectedApp.value
-                ? selectedApp.value
-                : "Application ID will appear automatically.";
-
-        updateDeploymentButton();
-    });
-
-    targetSpace.addEventListener("change", function () {
-
-        if (
-            sourceSpace.value &&
-            sourceSpace.value === targetSpace.value
-        ) {
-
-            status.textContent =
-                "ERROR: Source and Target Spaces cannot be the same.";
-
-        } else {
-
-            status.textContent = "Target Space selected.";
-
-        }
-
-        updateDeploymentButton();
-    });
-
-    function updateDeploymentButton() {
-
-        const source = sourceSpace.value;
-        const target = targetSpace.value;
-        const app = appName.value;
-
-        const sameSpace =
-            source !== "" && source === target;
-
-        deployBtn.disabled =
-            !source ||
-            !target ||
-            !app ||
-            sameSpace;
+    } catch (error) {
+        appsData = null;
+        status.textContent = "ERROR: " + error.message;
     }
 
-    function runDeployment() {
+    updateDeploymentButton();
+}
 
-        const selectedApp =
-            appName.options[appName.selectedIndex];
+sourceSpace.addEventListener("change", function() {
+    appName.innerHTML =
+        '<option value="">Select Application</option>';
 
-        if (!sourceSpace.value || !selectedApp ||
-            !selectedApp.value || !targetSpace.value) {
+    appName.disabled = true;
 
-            status.textContent =
-                "Please complete all selections.";
+    appId.textContent =
+        "Application ID will appear automatically.";
 
-            return;
-        }
-
-        if (sourceSpace.value === targetSpace.value) {
-
-            status.textContent =
-                "ERROR: Source and Target Spaces cannot be the same.";
-
-            return;
-        }
-
-        const requestData = {
-            source_space_id: sourceSpace.value,
-            app_id: selectedApp.value,
-            app_name: selectedApp.textContent,
-            target_space_id: targetSpace.value
-        };
-
-        const title = "[PORTAL DEPLOY] " +
-            selectedApp.textContent;
-
-        const body = JSON.stringify(requestData, null, 2);
-
-        const issueUrl =
-            `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/issues/new`
-            + "?title=" + encodeURIComponent(title)
-            + "&body=" + encodeURIComponent(body);
-
-        status.textContent =
-            "Opening GitHub deployment request...";
-
-        window.location.href = issueUrl;
+    if (!sourceSpace.value) {
+        status.textContent = "Select Source Space";
+        updateDeploymentButton();
+        return;
     }
 
-    deployBtn.addEventListener("click", runDeployment);
+    if (!appsData) {
+        status.textContent =
+            "Application data unavailable. Refresh the page.";
 
-    loadApplications();
+        updateDeploymentButton();
+        return;
+    }
 
+    const selectedSpace = Object.values(
+        appsData.spaces
+    ).find(space => space.spaceId === sourceSpace.value);
+
+    if (!selectedSpace) {
+        status.textContent =
+            "No data found for selected Source Space.";
+
+        updateDeploymentButton();
+        return;
+    }
+
+    const applications = selectedSpace.applications || [];
+
+    if (applications.length === 0) {
+        appName.innerHTML =
+            '<option value="">No Applications Found</option>';
+
+        status.textContent =
+            "No applications available in selected Space.";
+
+        updateDeploymentButton();
+        return;
+    }
+
+    applications.forEach(function(app) {
+        const option = document.createElement("option");
+
+        option.value = app.id;
+        option.textContent = app.name;
+        option.dataset.appId = app.id;
+
+        appName.appendChild(option);
+    });
+
+    appName.disabled = false;
+
+    status.textContent =
+        applications.length + " applications loaded successfully.";
+
+    updateDeploymentButton();
+});
+
+appName.addEventListener("change", function() {
+    const selectedApp = appName.options[appName.selectedIndex];
+
+    appId.textContent =
+        selectedApp && selectedApp.value
+            ? selectedApp.value
+            : "Application ID will appear automatically.";
+
+    updateDeploymentButton();
+});
+
+targetSpace.addEventListener("change", function() {
+    if (
+        sourceSpace.value &&
+        sourceSpace.value === targetSpace.value
+    ) {
+        status.textContent =
+            "ERROR: Source and Target Spaces cannot be the same.";
+    } else {
+        status.textContent = "Target Space selected.";
+    }
+
+    updateDeploymentButton();
+});
+
+function updateDeploymentButton() {
+    const source = sourceSpace.value;
+    const target = targetSpace.value;
+    const app = appName.value;
+
+    const sameSpace = source !== "" && source === target;
+
+    deployBtn.disabled =
+        !source || !target || !app || sameSpace;
+}
+
+function runDeployment() {
+    const selectedApp =
+        appName.options[appName.selectedIndex];
+
+    if (
+        !sourceSpace.value ||
+        !selectedApp ||
+        !selectedApp.value ||
+        !targetSpace.value
+    ) {
+        status.textContent =
+            "Please complete all selections.";
+        return;
+    }
+
+    if (sourceSpace.value === targetSpace.value) {
+        status.textContent =
+            "ERROR: Source and Target Spaces cannot be the same.";
+        return;
+    }
+
+    const requestData = {
+        source_space_id: sourceSpace.value,
+        app_id: selectedApp.value,
+        app_name: selectedApp.textContent,
+        target_space_id: targetSpace.value
+    };
+
+    const title = "[PORTAL DEPLOY] " +
+        selectedApp.textContent;
+
+    const body = JSON.stringify(requestData, null, 2);
+
+    const issueUrl =
+        `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/issues/new`
+        + "?title=" + encodeURIComponent(title)
+        + "&body=" + encodeURIComponent(body);
+
+    status.textContent =
+        "Opening GitHub deployment request...";
+
+    window.location.href = issueUrl;
+}
+
+deployBtn.addEventListener("click", runDeployment);
+
+loadApplications();
 </script>
 
 </body>
