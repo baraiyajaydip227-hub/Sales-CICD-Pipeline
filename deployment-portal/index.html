@@ -169,15 +169,8 @@
 
         <select id="sourceSpace">
             <option value="">Select Source Space</option>
-
-            <option value="6b07e76a3cb3d1a70bf4f769">
-                SBX
-            </option>
-
-            <option value="6b07e72749b620f2cf60c3fd">
-                DEV
-            </option>
-
+            <option value="6b07e76a3cb3d1a70bf4f769">SBX</option>
+            <option value="6b07e72749b620f2cf60c3fd">DEV</option>
         </select>
 
         <div class="info">
@@ -192,13 +185,11 @@
         <label for="appName">Qlik Application</label>
 
         <select id="appName" disabled>
-            <option value="">
-                Select Source Space First
-            </option>
+            <option value="">Select Source Space First</option>
         </select>
 
         <div class="info">
-            Applications from the selected Source Space will appear here.
+            Applications are loaded automatically from Qlik Cloud.
         </div>
 
     </div>
@@ -223,21 +214,13 @@
 
             <option value="">Select Target Space</option>
 
-            <option value="6b07e76a3cb3d1a70bf4f769">
-                SBX
-            </option>
+            <option value="6b07e76a3cb3d1a70bf4f769">SBX</option>
 
-            <option value="6b07e72749b620f2cf60c3fd">
-                DEV
-            </option>
+            <option value="6b07e72749b620f2cf60c3fd">DEV</option>
 
-            <option value="6b07e77c3cb3d1a70bf4f770">
-                UAT
-            </option>
+            <option value="6b07e77c3cb3d1a70bf4f770">UAT</option>
 
-            <option value="6b07e78f6a136a0488dd9408">
-                PROD
-            </option>
+            <option value="6b07e78f6a136a0488dd9408">PROD</option>
 
         </select>
 
@@ -271,66 +254,150 @@
     const deployBtn = document.getElementById("deployBtn");
     const status = document.getElementById("status");
 
-    // Reset application selection when source changes
+    const APPS_JSON_URL = "./apps.json";
+
+    let appsData = null;
+
+    // LOAD APPLICATION DATA
+    async function loadApplications() {
+
+        try {
+
+            status.textContent = "Loading Qlik Applications...";
+
+            const response = await fetch(
+                APPS_JSON_URL + "?t=" + Date.now(),
+                { cache: "no-store" }
+            );
+
+            if (!response.ok) {
+                throw new Error("Unable to load apps.json. HTTP " + response.status);
+            }
+
+            appsData = await response.json();
+
+            if (!appsData.spaces) {
+                throw new Error("Invalid application data.");
+            }
+
+            status.textContent = "Qlik Applications data loaded successfully.";
+
+        } catch (error) {
+
+            appsData = null;
+
+            status.textContent = "ERROR: " + error.message;
+
+        }
+
+        updateDeploymentButton();
+    }
+
+
+    // LOAD APPS WHEN SOURCE CHANGES
     sourceSpace.addEventListener("change", function () {
 
-        appName.innerHTML = "";
+        appName.innerHTML =
+            '<option value="">Select Application</option>';
+
+        appName.disabled = true;
 
         appId.textContent =
             "Application ID will appear automatically.";
 
-        appName.disabled = true;
+        updateDeploymentButton();
 
-        if (sourceSpace.value === "") {
-
-            appName.innerHTML =
-                '<option value="">Select Source Space First</option>';
+        if (!sourceSpace.value) {
 
             status.textContent = "Select Source Space";
-
-            updateDeploymentButton();
 
             return;
         }
 
-        appName.innerHTML =
-            '<option value="">Loading Applications...</option>';
+        if (!appsData) {
+
+            status.textContent = "Application data unavailable. Refresh the page.";
+
+            return;
+        }
+
+        const selectedSpace = Object.values(
+            appsData.spaces
+        ).find(space =>
+            space.spaceId === sourceSpace.value
+        );
+
+        if (!selectedSpace) {
+
+            status.textContent = "No data found for selected Source Space.";
+
+            return;
+        }
+
+        const applications = selectedSpace.applications || [];
+
+        if (applications.length === 0) {
+
+            appName.innerHTML =
+                '<option value="">No Applications Found</option>';
+
+            status.textContent = "No applications available in selected Space.";
+
+            return;
+        }
+
+        applications.forEach(function (app) {
+
+            const option = document.createElement("option");
+
+            option.value = app.id;
+
+            option.textContent = app.name;
+
+            option.dataset.appId = app.id;
+
+            appName.appendChild(option);
+
+        });
+
+        appName.disabled = false;
 
         status.textContent =
-            "Source selected. Application API integration pending.";
-
-        // Application list will be populated through Qlik API
-        // in the next integration step.
-
-        appName.innerHTML =
-            '<option value="">Waiting for Qlik API Integration</option>';
-
-        appName.disabled = true;
+            applications.length + " applications loaded successfully.";
 
         updateDeploymentButton();
 
     });
 
 
-    // Application selection
+    // APPLICATION SELECTION
     appName.addEventListener("change", function () {
 
-        const selectedOption =
-            appName.options[appName.selectedIndex];
+        const selectedApp = appName.options[
+            appName.selectedIndex
+        ];
 
-        appId.textContent =
-            selectedOption.dataset.appId || "Application ID unavailable";
+        if (!selectedApp || !selectedApp.value) {
+
+            appId.textContent =
+                "Application ID will appear automatically.";
+
+        } else {
+
+            appId.textContent = selectedApp.value;
+
+        }
 
         updateDeploymentButton();
 
     });
 
 
-    // Target selection
+    // TARGET SPACE SELECTION
     targetSpace.addEventListener("change", function () {
 
         if (
-            sourceSpace.value !== "" &&
+            sourceSpace.value &&
             sourceSpace.value === targetSpace.value
         ) {
 
@@ -348,10 +415,11 @@
     });
 
 
-    // Validate selections
+    // VALIDATE SELECTIONS
     function updateDeploymentButton() {
 
         const source = sourceSpace.value;
+
         const target = targetSpace.value;
 
         const app = appName.value;
@@ -360,18 +428,25 @@
             source !== "" && source === target;
 
         deployBtn.disabled =
-            !source || !target || !app || sameSpace;
+            !source ||
+            !target ||
+            !app ||
+            sameSpace;
 
     }
 
 
-    // Deployment action will be connected to GitHub Actions API
+    // DEPLOYMENT WILL BE CONNECTED IN NEXT STEP
     deployBtn.addEventListener("click", function () {
 
         status.textContent =
             "GitHub Actions integration is pending.";
 
     });
+
+
+    // INITIAL LOAD
+    loadApplications();
 
 </script>
 
