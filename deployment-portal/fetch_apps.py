@@ -4,7 +4,7 @@ import os
 import sys
 import urllib.request
 import urllib.error
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode, urlparse, urljoin
 from pathlib import Path
 
 
@@ -32,7 +32,10 @@ def api_request(url):
 
     parsed = urlparse(url)
 
-    if parsed.scheme != "https" or parsed.hostname != urlparse(TENANT_URL).hostname:
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != urlparse(TENANT_URL).hostname
+    ):
         raise RuntimeError("Unexpected Qlik API URL.")
 
     request = urllib.request.Request(
@@ -46,15 +49,23 @@ def api_request(url):
 
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
-            return json.loads(response.read().decode("utf-8"))
+            return json.loads(
+                response.read().decode("utf-8")
+            )
 
     except urllib.error.HTTPError as error:
-        message = error.read().decode("utf-8", errors="replace")
+
+        message = error.read().decode(
+            "utf-8",
+            errors="replace"
+        )
+
         raise RuntimeError(
             f"Qlik API HTTP {error.code}: {message}"
         ) from error
 
     except urllib.error.URLError as error:
+
         raise RuntimeError(
             f"Qlik API connection failed: {error.reason}"
         ) from error
@@ -78,39 +89,75 @@ def fetch_space_apps(space_name, space_id):
     next_url = f"{TENANT_URL}/api/v1/items?{params}"
 
     applications = []
+    visited_urls = set()
 
     while next_url:
+
+        if next_url in visited_urls:
+            raise RuntimeError(
+                "Duplicate pagination URL detected."
+            )
+
+        visited_urls.add(next_url)
 
         result = api_request(next_url)
 
         items = result.get("data", [])
 
+        if not isinstance(items, list):
+            raise RuntimeError(
+                "Unexpected Qlik Items API response."
+            )
+
         for item in items:
 
+            # IMPORTANT:
+            # item["id"] = Qlik Item ID
+            # item["resourceId"] = Actual Qlik App ID
+
+            actual_app_id = item.get("resourceId")
+            app_name = item.get("name")
+
+            if not actual_app_id or not app_name:
+
+                print(
+                    "WARNING: Skipping application because "
+                    "resourceId or name is missing: "
+                    f"{app_name}"
+                )
+
+                continue
+
             app = {
-                "id": item.get("id"),
-                "name": item.get("name"),
+                "id": actual_app_id,
+                "name": app_name,
                 "spaceId": space_id,
                 "spaceName": space_name
             }
 
-            if app["id"] and app["name"]:
-                applications.append(app)
+            applications.append(app)
 
-        next_link = result.get("links", {}).get("next")
-
-        next_url = (
-            next_link.get("href")
-            if next_link and next_link.get("href")
-            else None
+        next_link = (
+            result.get("links", {})
+            .get("next", {})
+            .get("href")
         )
+
+        if next_link:
+            next_url = urljoin(
+                f"{TENANT_URL}/",
+                next_link
+            )
+        else:
+            next_url = None
 
     applications.sort(
         key=lambda x: x["name"].lower()
     )
 
     print(
-        f"{space_name}: {len(applications)} applications found."
+        f"{space_name}: {len(applications)} "
+        "applications found."
     )
 
     return applications
@@ -123,7 +170,10 @@ def fetch_space_apps(space_name, space_id):
 def main():
 
     if not API_KEY:
-        sys.exit("ERROR: QLIK_API_KEY environment variable is missing.")
+
+        sys.exit(
+            "ERROR: QLIK_API_KEY environment variable is missing."
+        )
 
     all_apps = {
         "tenant": TENANT_URL,
