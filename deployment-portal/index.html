@@ -125,6 +125,7 @@
             text-align: center;
             font-size: 13px;
             color: #64748b;
+            overflow-wrap: anywhere;
         }
 
         .footer {
@@ -162,9 +163,7 @@
         Select source space, application and target environment.
     </p>
 
-    <!-- SOURCE SPACE -->
     <div class="form-group">
-
         <label for="sourceSpace">Source Space</label>
 
         <select id="sourceSpace">
@@ -173,15 +172,10 @@
             <option value="6b07e72749b620f2cf60c3fd">DEV</option>
         </select>
 
-        <div class="info">
-            Allowed Source: SBX and DEV
-        </div>
-
+        <div class="info">Allowed Source: SBX and DEV</div>
     </div>
 
-    <!-- APPLICATION -->
     <div class="form-group">
-
         <label for="appName">Qlik Application</label>
 
         <select id="appName" disabled>
@@ -191,53 +185,37 @@
         <div class="info">
             Applications are loaded automatically from Qlik Cloud.
         </div>
-
     </div>
 
-    <!-- APP ID -->
     <div class="form-group">
-
         <label>Selected Application ID</label>
 
         <div class="app-id" id="appId">
             Application ID will appear automatically.
         </div>
-
     </div>
 
-    <!-- TARGET SPACE -->
     <div class="form-group">
-
         <label for="targetSpace">Target Space</label>
 
         <select id="targetSpace">
-
             <option value="">Select Target Space</option>
-
             <option value="6b07e76a3cb3d1a70bf4f769">SBX</option>
-
             <option value="6b07e72749b620f2cf60c3fd">DEV</option>
-
             <option value="6b07e77c3cb3d1a70bf4f770">UAT</option>
-
             <option value="6b07e78f6a136a0488dd9408">PROD</option>
-
         </select>
 
         <div class="info">
             Available Targets: SBX, DEV, UAT and PROD
         </div>
-
     </div>
 
-    <!-- DEPLOY BUTTON -->
     <button id="deployBtn" disabled>
         Run Deployment
     </button>
 
-    <div id="status">
-        Ready to deploy
-    </div>
+    <div id="status">Loading Qlik Applications...</div>
 
     <div class="footer">
         Qlik CI/CD Pipeline | GitHub Actions
@@ -256,9 +234,11 @@
 
     const APPS_JSON_URL = "./apps.json";
 
+    const GITHUB_OWNER = "baraiyajaydip227-hub";
+    const GITHUB_REPO = "Sales-CICD-Pipeline";
+
     let appsData = null;
 
-    // LOAD APPLICATION DATA
     async function loadApplications() {
 
         try {
@@ -271,7 +251,7 @@
             );
 
             if (!response.ok) {
-                throw new Error("Unable to load apps.json. HTTP " + response.status);
+                throw new Error("Unable to load apps.json.");
             }
 
             appsData = await response.json();
@@ -280,12 +260,11 @@
                 throw new Error("Invalid application data.");
             }
 
-            status.textContent = "Qlik Applications data loaded successfully.";
+            status.textContent = "Qlik Applications loaded successfully.";
 
         } catch (error) {
 
             appsData = null;
-
             status.textContent = "ERROR: " + error.message;
 
         }
@@ -293,8 +272,6 @@
         updateDeploymentButton();
     }
 
-
-    // LOAD APPS WHEN SOURCE CHANGES
     sourceSpace.addEventListener("change", function () {
 
         appName.innerHTML =
@@ -305,19 +282,19 @@
         appId.textContent =
             "Application ID will appear automatically.";
 
-        updateDeploymentButton();
-
         if (!sourceSpace.value) {
 
             status.textContent = "Select Source Space";
-
+            updateDeploymentButton();
             return;
         }
 
         if (!appsData) {
 
-            status.textContent = "Application data unavailable. Refresh the page.";
+            status.textContent =
+                "Application data unavailable. Refresh the page.";
 
+            updateDeploymentButton();
             return;
         }
 
@@ -329,8 +306,10 @@
 
         if (!selectedSpace) {
 
-            status.textContent = "No data found for selected Source Space.";
+            status.textContent =
+                "No data found for selected Source Space.";
 
+            updateDeploymentButton();
             return;
         }
 
@@ -341,8 +320,10 @@
             appName.innerHTML =
                 '<option value="">No Applications Found</option>';
 
-            status.textContent = "No applications available in selected Space.";
+            status.textContent =
+                "No applications available in selected Space.";
 
+            updateDeploymentButton();
             return;
         }
 
@@ -351,9 +332,7 @@
             const option = document.createElement("option");
 
             option.value = app.id;
-
             option.textContent = app.name;
-
             option.dataset.appId = app.id;
 
             appName.appendChild(option);
@@ -366,34 +345,22 @@
             applications.length + " applications loaded successfully.";
 
         updateDeploymentButton();
-
     });
 
-
-    // APPLICATION SELECTION
     appName.addEventListener("change", function () {
 
         const selectedApp = appName.options[
             appName.selectedIndex
         ];
 
-        if (!selectedApp || !selectedApp.value) {
-
-            appId.textContent =
-                "Application ID will appear automatically.";
-
-        } else {
-
-            appId.textContent = selectedApp.value;
-
-        }
+        appId.textContent =
+            selectedApp && selectedApp.value
+                ? selectedApp.value
+                : "Application ID will appear automatically.";
 
         updateDeploymentButton();
-
     });
 
-
-    // TARGET SPACE SELECTION
     targetSpace.addEventListener("change", function () {
 
         if (
@@ -411,17 +378,12 @@
         }
 
         updateDeploymentButton();
-
     });
 
-
-    // VALIDATE SELECTIONS
     function updateDeploymentButton() {
 
         const source = sourceSpace.value;
-
         const target = targetSpace.value;
-
         const app = appName.value;
 
         const sameSpace =
@@ -432,20 +394,55 @@
             !target ||
             !app ||
             sameSpace;
-
     }
 
+    function runDeployment() {
 
-    // DEPLOYMENT WILL BE CONNECTED IN NEXT STEP
-    deployBtn.addEventListener("click", function () {
+        const selectedApp =
+            appName.options[appName.selectedIndex];
+
+        if (!sourceSpace.value || !selectedApp ||
+            !selectedApp.value || !targetSpace.value) {
+
+            status.textContent =
+                "Please complete all selections.";
+
+            return;
+        }
+
+        if (sourceSpace.value === targetSpace.value) {
+
+            status.textContent =
+                "ERROR: Source and Target Spaces cannot be the same.";
+
+            return;
+        }
+
+        const requestData = {
+            source_space_id: sourceSpace.value,
+            app_id: selectedApp.value,
+            app_name: selectedApp.textContent,
+            target_space_id: targetSpace.value
+        };
+
+        const title = "[PORTAL DEPLOY] " +
+            selectedApp.textContent;
+
+        const body = JSON.stringify(requestData, null, 2);
+
+        const issueUrl =
+            `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/issues/new`
+            + "?title=" + encodeURIComponent(title)
+            + "&body=" + encodeURIComponent(body);
 
         status.textContent =
-            "GitHub Actions integration is pending.";
+            "Opening GitHub deployment request...";
 
-    });
+        window.location.href = issueUrl;
+    }
 
+    deployBtn.addEventListener("click", runDeployment);
 
-    // INITIAL LOAD
     loadApplications();
 
 </script>
