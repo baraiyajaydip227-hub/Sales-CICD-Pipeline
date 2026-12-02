@@ -62,7 +62,17 @@ jobs:
           if target not in allowed_targets or source == target:
               raise SystemExit("Invalid target space.")
 
-          if not re.fullmatch(r"[a-fA-F0-9]{24}", app_id):
+          # Support both legacy 24-character IDs and Qlik UUID IDs.
+          app_id_pattern = (
+              r"(?:[a-fA-F0-9]{24}|"
+              r"[a-fA-F0-9]{8}-"
+              r"[a-fA-F0-9]{4}-"
+              r"[a-fA-F0-9]{4}-"
+              r"[a-fA-F0-9]{4}-"
+              r"[a-fA-F0-9]{12})"
+          )
+
+          if not isinstance(app_id, str) or not re.fullmatch(app_id_pattern, app_id):
               raise SystemExit("Invalid application ID.")
 
           if not isinstance(app_name, str) or not app_name.strip() or len(app_name) > 200:
@@ -73,7 +83,7 @@ jobs:
               "inputs": {
                   "source_space_id": source,
                   "app_id": app_id,
-                  "app_name": app_name,
+                  "app_name": app_name.strip(),
                   "target_space_id": target
               }
           }
