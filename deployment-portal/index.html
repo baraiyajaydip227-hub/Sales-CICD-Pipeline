@@ -1,0 +1,379 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qlik CI/CD Deployment Portal</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: Arial, sans-serif;
+        }
+
+        body {
+            margin: 0;
+            background: #f4f6fa;
+            color: #1e293b;
+        }
+
+        header {
+            background: #172554;
+            color: white;
+            padding: 22px 35px;
+        }
+
+        header h2 {
+            margin: 0;
+            font-size: 22px;
+        }
+
+        header p {
+            margin: 7px 0 0;
+            color: #cbd5e1;
+            font-size: 13px;
+        }
+
+        .container {
+            max-width: 760px;
+            margin: 50px auto;
+            padding: 32px;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px #00000010;
+        }
+
+        .section-title {
+            font-size: 20px;
+            margin: 0 0 8px;
+        }
+
+        .subtitle {
+            color: #64748b;
+            font-size: 13px;
+            margin-bottom: 28px;
+        }
+
+        .form-group {
+            margin-bottom: 23px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 9px;
+            font-size: 14px;
+            font-weight: bold;
+        }
+
+        select {
+            width: 100%;
+            padding: 13px;
+            border: 1px solid #cbd5e1;
+            border-radius: 7px;
+            font-size: 14px;
+            background: white;
+            color: #1e293b;
+            outline: none;
+        }
+
+        select:focus {
+            border-color: #2563eb;
+        }
+
+        select:disabled {
+            background: #f1f5f9;
+            cursor: not-allowed;
+        }
+
+        .info {
+            font-size: 12px;
+            color: #64748b;
+            margin-top: 7px;
+        }
+
+        .app-id {
+            background: #f8fafc;
+            padding: 12px;
+            border: 1px solid #e2e8f0;
+            border-radius: 7px;
+            font-size: 12px;
+            color: #64748b;
+            word-break: break-all;
+        }
+
+        button {
+            width: 100%;
+            padding: 15px;
+            background: #2563eb;
+            border: none;
+            border-radius: 7px;
+            color: white;
+            font-size: 15px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 8px;
+        }
+
+        button:disabled {
+            background: #94a3b8;
+            cursor: not-allowed;
+        }
+
+        #status {
+            margin-top: 18px;
+            text-align: center;
+            font-size: 13px;
+            color: #64748b;
+        }
+
+        .footer {
+            text-align: center;
+            font-size: 12px;
+            color: #94a3b8;
+            margin-top: 25px;
+        }
+
+        @media(max-width: 600px) {
+            .container {
+                margin: 20px 12px;
+                padding: 22px;
+            }
+
+            header {
+                padding: 20px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+    <h2>Qlik CI/CD Deployment Portal</h2>
+    <p>Application Build and Deployment Management</p>
+</header>
+
+<div class="container">
+
+    <h3 class="section-title">Deploy Qlik Application</h3>
+
+    <p class="subtitle">
+        Select source space, application and target environment.
+    </p>
+
+    <!-- SOURCE SPACE -->
+    <div class="form-group">
+
+        <label for="sourceSpace">Source Space</label>
+
+        <select id="sourceSpace">
+            <option value="">Select Source Space</option>
+
+            <option value="6b07e76a3cb3d1a70bf4f769">
+                SBX
+            </option>
+
+            <option value="6b07e72749b620f2cf60c3fd">
+                DEV
+            </option>
+
+        </select>
+
+        <div class="info">
+            Allowed Source: SBX and DEV
+        </div>
+
+    </div>
+
+    <!-- APPLICATION -->
+    <div class="form-group">
+
+        <label for="appName">Qlik Application</label>
+
+        <select id="appName" disabled>
+            <option value="">
+                Select Source Space First
+            </option>
+        </select>
+
+        <div class="info">
+            Applications from the selected Source Space will appear here.
+        </div>
+
+    </div>
+
+    <!-- APP ID -->
+    <div class="form-group">
+
+        <label>Selected Application ID</label>
+
+        <div class="app-id" id="appId">
+            Application ID will appear automatically.
+        </div>
+
+    </div>
+
+    <!-- TARGET SPACE -->
+    <div class="form-group">
+
+        <label for="targetSpace">Target Space</label>
+
+        <select id="targetSpace">
+
+            <option value="">Select Target Space</option>
+
+            <option value="6b07e76a3cb3d1a70bf4f769">
+                SBX
+            </option>
+
+            <option value="6b07e72749b620f2cf60c3fd">
+                DEV
+            </option>
+
+            <option value="6b07e77c3cb3d1a70bf4f770">
+                UAT
+            </option>
+
+            <option value="6b07e78f6a136a0488dd9408">
+                PROD
+            </option>
+
+        </select>
+
+        <div class="info">
+            Available Targets: SBX, DEV, UAT and PROD
+        </div>
+
+    </div>
+
+    <!-- DEPLOY BUTTON -->
+    <button id="deployBtn" disabled>
+        Run Deployment
+    </button>
+
+    <div id="status">
+        Ready to deploy
+    </div>
+
+    <div class="footer">
+        Qlik CI/CD Pipeline | GitHub Actions
+    </div>
+
+</div>
+
+<script>
+
+    const sourceSpace = document.getElementById("sourceSpace");
+    const appName = document.getElementById("appName");
+    const appId = document.getElementById("appId");
+    const targetSpace = document.getElementById("targetSpace");
+    const deployBtn = document.getElementById("deployBtn");
+    const status = document.getElementById("status");
+
+    // Reset application selection when source changes
+    sourceSpace.addEventListener("change", function () {
+
+        appName.innerHTML = "";
+
+        appId.textContent =
+            "Application ID will appear automatically.";
+
+        appName.disabled = true;
+
+        if (sourceSpace.value === "") {
+
+            appName.innerHTML =
+                '<option value="">Select Source Space First</option>';
+
+            status.textContent = "Select Source Space";
+
+            updateDeploymentButton();
+
+            return;
+        }
+
+        appName.innerHTML =
+            '<option value="">Loading Applications...</option>';
+
+        status.textContent =
+            "Source selected. Application API integration pending.";
+
+        // Application list will be populated through Qlik API
+        // in the next integration step.
+
+        appName.innerHTML =
+            '<option value="">Waiting for Qlik API Integration</option>';
+
+        appName.disabled = true;
+
+        updateDeploymentButton();
+
+    });
+
+
+    // Application selection
+    appName.addEventListener("change", function () {
+
+        const selectedOption =
+            appName.options[appName.selectedIndex];
+
+        appId.textContent =
+            selectedOption.dataset.appId || "Application ID unavailable";
+
+        updateDeploymentButton();
+
+    });
+
+
+    // Target selection
+    targetSpace.addEventListener("change", function () {
+
+        if (
+            sourceSpace.value !== "" &&
+            sourceSpace.value === targetSpace.value
+        ) {
+
+            status.textContent =
+                "ERROR: Source and Target Spaces cannot be the same.";
+
+        } else {
+
+            status.textContent = "Target Space selected.";
+
+        }
+
+        updateDeploymentButton();
+
+    });
+
+
+    // Validate selections
+    function updateDeploymentButton() {
+
+        const source = sourceSpace.value;
+        const target = targetSpace.value;
+
+        const app = appName.value;
+
+        const sameSpace =
+            source !== "" && source === target;
+
+        deployBtn.disabled =
+            !source || !target || !app || sameSpace;
+
+    }
+
+
+    // Deployment action will be connected to GitHub Actions API
+    deployBtn.addEventListener("click", function () {
+
+        status.textContent =
+            "GitHub Actions integration is pending.";
+
+    });
+
+</script>
+
+</body>
+</html>
