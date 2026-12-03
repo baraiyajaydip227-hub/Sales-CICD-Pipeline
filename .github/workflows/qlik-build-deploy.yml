@@ -295,10 +295,13 @@ jobs:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
           QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_API_KEY }}
           APP_ID: ${{ inputs.app_id }}
+          APP_NAME: ${{ inputs.app_name }}
           SOURCE_SPACE_ID: ${{ inputs.source_space_id }}
           TARGET_SPACE_ID: ${{ inputs.target_space_id }}
+          TARGET_ENV: ${{ needs.validate-inputs.outputs.target_env }}
         run: |
-          python .github/generator/deploy_qvs.py
+          echo "Starting QVS deployment..."
+          python -u .github/generator/deploy_qvs.py
 
       - name: Deployment Summary
         if: success()
