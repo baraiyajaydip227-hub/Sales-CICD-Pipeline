@@ -1,4 +1,3 @@
-
 import json
 import os
 import sys
@@ -19,7 +18,9 @@ ACCESS_TOKEN = os.getenv("QLIK_ACCESS_TOKEN", "")
 APP_NAME = os.getenv("APP_NAME", "").strip()
 SOURCE_SPACE_ID = os.getenv("SOURCE_SPACE_ID", "").strip()
 TARGET_SPACE_ID = os.getenv("TARGET_SPACE_ID", "").strip()
-TARGET_ENV = os.getenv("TARGET_ENV", "").strip().upper()
+TARGET_ENV = os.environ.get("TARGET_ENV", "").strip().upper()
+
+ALLOWED_ENVIRONMENTS = {"SBX", "DEV", "UAT", "PROD"}
 
 
 # ---------------------------------------------------------
@@ -37,12 +38,26 @@ def load_config():
 
 
 def validate_environment():
+    target_env = os.environ.get("TARGET_ENV", "").strip().upper()
+    target_space_id = os.environ.get("TARGET_SPACE_ID", "").strip()
+
+    if not target_env:
+        raise ValueError("TARGET_ENV is required.")
+
+    if target_env not in ALLOWED_ENVIRONMENTS:
+        raise ValueError(
+            f"Invalid TARGET_ENV: {target_env}. "
+            "Allowed values: SBX, DEV, UAT, PROD."
+        )
+
+    if not target_space_id:
+        raise ValueError("TARGET_SPACE_ID is required.")
+
     required = {
         "QLIK_TENANT_URL": TENANT_URL,
         "QLIK_ACCESS_TOKEN": ACCESS_TOKEN,
         "APP_NAME": APP_NAME,
-        "TARGET_SPACE_ID": TARGET_SPACE_ID,
-        "TARGET_ENV": TARGET_ENV,
+        "SOURCE_SPACE_ID": SOURCE_SPACE_ID,
     }
 
     missing = [
@@ -56,11 +71,6 @@ def validate_environment():
             + ", ".join(missing)
         )
 
-    if TARGET_ENV not in {"SBX", "DEV", "UAT", "PROD"}:
-        raise ValueError(
-            f"Invalid TARGET_ENV: {TARGET_ENV}"
-        )
-
 
 def validate_deployment_target(config):
     space_ids = config.get("space_ids", {})
@@ -70,19 +80,31 @@ def validate_deployment_target(config):
             "Invalid configuration: space_ids must be an object"
         )
 
-    configured_target = space_ids.get(TARGET_ENV)
+    target_env = os.environ.get("TARGET_ENV", "").strip().upper()
+    target_space_id = os.environ.get("TARGET_SPACE_ID", "").strip()
 
-    if not configured_target:
+    if not target_env:
+        raise ValueError("TARGET_ENV is required.")
+
+    if target_env not in ALLOWED_ENVIRONMENTS:
+        raise ValueError(f"Invalid TARGET_ENV: {target_env}")
+
+    if not target_space_id:
+        raise ValueError("TARGET_SPACE_ID is required.")
+
+    configured_space_id = space_ids.get(target_env)
+
+    if not configured_space_id:
         raise ValueError(
-            f"{TARGET_ENV} Space ID is missing in pipeline_config.json"
+            f"{target_env} Space ID is missing in pipeline_config.json"
         )
 
-    if configured_target != TARGET_SPACE_ID:
+    if configured_space_id != target_space_id:
         raise ValueError(
-            f"TARGET_SPACE_ID does not match configured {TARGET_ENV} Space ID"
+            f"TARGET_SPACE_ID does not match configured {target_env} Space ID"
         )
 
-    if TARGET_ENV in {"UAT", "PROD"}:
+    if target_env in {"UAT", "PROD"}:
         dev_space_id = space_ids.get("DEV")
 
         if not dev_space_id:
@@ -96,12 +118,12 @@ def validate_deployment_target(config):
                 "as the source."
             )
 
-        if TARGET_SPACE_ID == dev_space_id:
+        if target_space_id == dev_space_id:
             raise ValueError(
                 "Managed target cannot be the DEV source space."
             )
 
-    elif TARGET_ENV == "DEV":
+    elif target_env == "DEV":
         sbx_space_id = space_ids.get("SBX")
 
         if sbx_space_id and SOURCE_SPACE_ID:
@@ -110,14 +132,14 @@ def validate_deployment_target(config):
                     "DEV deployment source must be the configured SBX Space."
                 )
 
-    elif TARGET_ENV == "SBX":
-        if SOURCE_SPACE_ID == TARGET_SPACE_ID:
+    elif target_env == "SBX":
+        if SOURCE_SPACE_ID == target_space_id:
             raise ValueError(
                 "Source and target spaces cannot be the same."
             )
 
-    print(f"Target Environment : {TARGET_ENV}")
-    print(f"Target Space ID    : {TARGET_SPACE_ID}")
+    print(f"Target Environment : {target_env}")
+    print(f"Target Space ID    : {target_space_id}")
 
 
 # ---------------------------------------------------------
@@ -229,12 +251,19 @@ def get_existing_apps(space_id):
 
 
 def find_app_by_name(space_id, app_name):
-    apps = get_existing_apps(space_id)
+    existing_apps = get_existing_apps(space_id)
 
     matches = [
-        app for app in apps
+        app for app in existing_apps
         if get_item_name(app) == app_name
     ]
+
+    if len(existing_apps) > 1:
+        if len(matches) > 1:
+            raise RuntimeError(
+                f"Multiple apps named '{app_name}' found "
+                f"in Space {space_id}. Deployment stopped for safety."
+            )
 
     if len(matches) > 1:
         raise RuntimeError(
@@ -310,7 +339,30 @@ def get_qvf_file():
 # SBX / DEV EXISTING LOGIC PRESERVED
 # ---------------------------------------------------------
 
-def delete_existing_shared_app(space_id, app_name):
+def wait_for_app_deletion(
+    space_id,
+    app_name,
+    attempts=30,
+    delay_seconds=2
+):
+    for attempt in range(attempts):
+        time.sleep(delay_seconds)
+
+        existing_app = find_app_by_name(
+            space_id,
+            app_name
+        )
+
+        if not existing_app:
+            print("Existing Shared app deleted successfully.")
+            return True
+
+    raise RuntimeError(
+        "Existing Shared app could not be deleted within timeout."
+    )
+
+
+def delete_existing_app(space_id, app_name):
     existing_app = find_app_by_name(
         space_id,
         app_name
@@ -339,16 +391,15 @@ def delete_existing_shared_app(space_id, app_name):
         method="DELETE"
     )
 
-    for attempt in range(30):
-        time.sleep(2)
-
-        if not find_app_by_name(space_id, app_name):
-            print("Existing Shared app deleted successfully.")
-            return
-
-    raise RuntimeError(
-        "Existing Shared app could not be deleted within timeout."
+    wait_for_app_deletion(
+        space_id,
+        app_name
     )
+
+
+# Backward-compatible function name.
+def delete_existing_shared_app(space_id, app_name):
+    return delete_existing_app(space_id, app_name)
 
 
 # ---------------------------------------------------------
@@ -384,7 +435,7 @@ def delete_staging_app(staging_app_id, staging_name):
         time.sleep(2)
 
         try:
-            response = api_request(
+            api_request(
                 f"/api/v1/apps/{urllib.parse.quote(staging_app_id, safe='')}"
             )
 
@@ -597,10 +648,8 @@ def deploy_qvf():
 
     print("=====================================\n")
 
-
     # -----------------------------------------------------
     # SBX / DEV: IMPORT INTO SHARED SPACE
-    # EXISTING LOGIC PRESERVED
     # -----------------------------------------------------
 
     if TARGET_ENV in {"SBX", "DEV"}:
@@ -609,7 +658,7 @@ def deploy_qvf():
             f"Starting {TARGET_ENV} Shared Space deployment."
         )
 
-        delete_existing_shared_app(
+        delete_existing_app(
             TARGET_SPACE_ID,
             APP_NAME
         )
@@ -633,7 +682,6 @@ def deploy_qvf():
         print(
             "\nShared Space deployment completed."
         )
-
 
     # -----------------------------------------------------
     # UAT / PROD: TEMPORARY STAGING + PUBLISH
@@ -670,7 +718,6 @@ def deploy_qvf():
             "Creating temporary staging app in DEV Shared Space."
         )
 
-
         # STEP 1: IMPORT TEMPORARY STAGING APP
 
         staging_app_id = import_qvf(
@@ -678,7 +725,6 @@ def deploy_qvf():
             SOURCE_SPACE_ID,
             staging_name
         )
-
 
         # STEP 2: PUBLISH TO UAT / PROD
 
@@ -692,7 +738,6 @@ def deploy_qvf():
             APP_NAME
         )
 
-
         # STEP 3: DELETE ONLY TEMPORARY STAGING APP
         # Runs only after successful publishing.
 
@@ -704,7 +749,6 @@ def deploy_qvf():
             staging_app_id,
             staging_name
         )
-
 
         # STEP 4: GITHUB OUTPUT
 
@@ -727,7 +771,6 @@ def deploy_qvf():
             f"\n{TARGET_ENV} Managed Space deployment completed."
         )
 
-
     print(
         "\n========== DEPLOYMENT SUCCESS =========="
     )
@@ -740,13 +783,9 @@ def deploy_qvf():
 if __name__ == "__main__":
 
     try:
-
         deploy_qvf()
 
     except Exception as error:
-
         print("\nDEPLOYMENT FAILED")
-
         print(str(error))
-
         sys.exit(1)
