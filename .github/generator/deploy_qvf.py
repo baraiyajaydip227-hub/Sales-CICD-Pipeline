@@ -22,6 +22,8 @@ TARGET_SPACE_ID = os.getenv("TARGET_SPACE_ID", "").strip()
 TARGET_ENV = os.environ.get("TARGET_ENV", "").strip().upper()
 ALLOWED_ENVIRONMENTS = {"SBX", "DEV", "UAT", "PROD"}
 
+print("[QVF-DEPLOY] deploy_qvf.py execution started.", flush=True)
+
 
 # ---------------------------------------------------------
 # CONFIGURATION
@@ -91,5 +93,3 @@ def validate_deployment_target(config):
 
     if not target_space_id:
         raise ValueError("TARGET_SPACE_ID is required.")
-
-    configured_space_id = space_ids.get(target_env)
