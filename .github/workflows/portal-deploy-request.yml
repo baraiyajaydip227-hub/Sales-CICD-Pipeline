@@ -39,10 +39,19 @@ jobs:
           except Exception:
               raise SystemExit("Invalid deployment request data.")
 
+          deployment_type = str(
+              data.get("deployment_type", "QVF")
+          ).strip().upper()
+
           source = data.get("source_space_id", "")
           app_id = data.get("app_id", "")
           app_name = data.get("app_name", "")
           target = data.get("target_space_id", "")
+
+          allowed_deployment_types = {"QVF", "QVS"}
+
+          if deployment_type not in allowed_deployment_types:
+              raise SystemExit("Invalid deployment type. Use QVF or QVS.")
 
           allowed_sources = {
               "6b07e76a3cb3d1a70bf4f769",
@@ -81,6 +90,7 @@ jobs:
           payload = {
               "ref": "main",
               "inputs": {
+                  "deployment_type": deployment_type,
                   "source_space_id": source,
                   "app_id": app_id,
                   "app_name": app_name.strip(),
@@ -111,7 +121,9 @@ jobs:
                   if response.status != 204:
                       raise SystemExit("Deployment workflow trigger failed.")
 
-              print("Existing Qlik deployment workflow triggered successfully.")
+              print(
+                  f"{deployment_type} deployment workflow triggered successfully."
+              )
 
           except urllib.error.HTTPError as error:
               print(error.read().decode("utf-8"))
