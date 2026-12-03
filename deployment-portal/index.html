@@ -373,6 +373,46 @@ body {
     }
 }
 
+/* Deployment type radio selection */
+
+.type-selection {
+    display: flex;
+    gap: 10px;
+    margin: 0 0 10px;
+}
+
+.type-option {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 39px;
+    padding: 8px 12px;
+    margin: 0;
+    border: 1px solid rgba(160,190,190,.23);
+    border-radius: 9px;
+    background: rgba(255,255,255,.045);
+    color: #dffaf7;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: .25s ease;
+}
+
+.type-option:has(input:checked) {
+    border-color: var(--teal);
+    background: rgba(0,199,177,.12);
+    box-shadow: 0 0 0 2px rgba(0,199,177,.08);
+}
+
+.type-option input {
+    accent-color: var(--teal);
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    cursor: pointer;
+}
+
 /* Form */
 
 .form-group {
@@ -617,6 +657,22 @@ button:disabled {
         Select source space, application and target environment.
     </p>
 
+    <!-- Deployment Type -->
+
+    <div class="form-group">
+        <label>Deployment Type</label>
+        <div class="type-selection">
+            <label class="type-option">
+                <input type="radio" name="deploymentType" value="APP" checked>
+                <span>App (QVF)</span>
+            </label>
+            <label class="type-option">
+                <input type="radio" name="deploymentType" value="SCRIPT">
+                <span>Script (QVS)</span>
+            </label>
+        </div>
+    </div>
+
     <!-- Deployment Flow -->
 
     <div class="deployment-flow">
@@ -696,22 +752,22 @@ button:disabled {
     </div>
 
     <div class="form-group">
-        <label for="appName">Qlik Application</label>
+        <label for="appName" id="resourceLabel">Qlik App</label>
 
         <select id="appName" disabled>
             <option value="">Select Source Space First</option>
         </select>
 
         <div class="info">
-            Applications are loaded automatically from Qlik Cloud.
+            Available items are loaded automatically from Qlik Cloud.
         </div>
     </div>
 
     <div class="form-group">
-        <label>Selected Application ID</label>
+        <label id="resourceIdLabel">Selected App ID</label>
 
         <div class="app-id" id="appId">
-            Application ID will appear automatically.
+            Selected item ID will appear automatically.
         </div>
     </div>
 
@@ -748,6 +804,34 @@ const appId = document.getElementById("appId");
 const targetSpace = document.getElementById("targetSpace");
 const deployBtn = document.getElementById("deployBtn");
 const status = document.getElementById("status");
+const resourceLabel = document.getElementById("resourceLabel");
+const resourceIdLabel = document.getElementById("resourceIdLabel");
+const deploymentTypeInputs = document.querySelectorAll('input[name="deploymentType"]');
+
+let deploymentType = "APP";
+
+function getTypeConfig() {
+    return deploymentType === "SCRIPT"
+        ? {
+            listKey: "scripts",
+            itemLabel: "Script",
+            idLabel: "Script ID",
+            emptyLabel: "No Scripts Found"
+        }
+        : {
+            listKey: "applications",
+            itemLabel: "App",
+            idLabel: "App ID",
+            emptyLabel: "No Apps Found"
+        };
+}
+
+function resetResourceSelection() {
+    const config = getTypeConfig();
+    appName.innerHTML = `<option value="">Select ${config.itemLabel}</option>`;
+    appName.disabled = true;
+    appId.textContent = `${config.idLabel} will appear automatically.`;
+}
 
 const APPS_JSON_URL = "./apps.json";
 
@@ -840,16 +924,17 @@ async function loadApplications() {
     updateFlow();
 }
 
-/* Source Space selection */
+/* Load selected resource type from the selected source space */
 
-sourceSpace.addEventListener("change", function() {
-    appName.innerHTML =
-        '<option value="">Select Application</option>';
+function loadSelectedResources() {
+    const config = getTypeConfig();
 
-    appName.disabled = true;
+    resourceLabel.textContent =
+        deploymentType === "SCRIPT" ? "Qlik Script" : "Qlik App";
+    resourceIdLabel.textContent =
+        deploymentType === "SCRIPT" ? "Selected Script ID" : "Selected App ID";
 
-    appId.textContent =
-        "Application ID will appear automatically.";
+    resetResourceSelection();
 
     if (!sourceSpace.value) {
         status.textContent = "Select Source Space";
@@ -860,8 +945,7 @@ sourceSpace.addEventListener("change", function() {
 
     if (!appsData) {
         status.textContent =
-            "Application data unavailable. Refresh the page.";
-
+            "Qlik resource data unavailable. Refresh the page.";
         updateDeploymentButton();
         updateFlow();
         return;
@@ -874,42 +958,53 @@ sourceSpace.addEventListener("change", function() {
     if (!selectedSpace) {
         status.textContent =
             "No data found for selected Source Space.";
-
         updateDeploymentButton();
         updateFlow();
         return;
     }
 
-    const applications = selectedSpace.applications || [];
+    const resources = selectedSpace[config.listKey] || [];
 
-    if (applications.length === 0) {
+    if (resources.length === 0) {
         appName.innerHTML =
-            '<option value="">No Applications Found</option>';
-
-        status.textContent =
-            "No applications available in selected Space.";
-
+            `<option value="">${config.emptyLabel}</option>`;
+        status.textContent = deploymentType === "SCRIPT"
+            ? "No Scripts found. The apps.json file must include a scripts list."
+            : "No Apps available in selected Space.";
         updateDeploymentButton();
         updateFlow();
         return;
     }
 
-    applications.forEach(function(app) {
+    resources.forEach(function(resource) {
         const option = document.createElement("option");
-
-        option.value = app.id;
-        option.textContent = app.name;
-
+        option.value = resource.id;
+        option.textContent = resource.name;
         appName.appendChild(option);
     });
 
     appName.disabled = false;
-
     status.textContent =
-        applications.length + " applications loaded successfully.";
+        resources.length + (deploymentType === "SCRIPT"
+            ? " scripts loaded successfully."
+            : " apps loaded successfully.");
 
     updateDeploymentButton();
     updateFlow();
+}
+
+/* Source Space selection */
+
+sourceSpace.addEventListener("change", loadSelectedResources);
+
+/* Deployment type radio selection */
+
+deploymentTypeInputs.forEach(function(input) {
+    input.addEventListener("change", function() {
+        if (!this.checked) return;
+        deploymentType = this.value;
+        loadSelectedResources();
+    });
 });
 
 /* Application selection */
@@ -920,7 +1015,9 @@ appName.addEventListener("change", function() {
     appId.textContent =
         selectedApp && selectedApp.value
             ? selectedApp.value
-            : "Application ID will appear automatically.";
+            : (deploymentType === "SCRIPT"
+                ? "Script ID will appear automatically."
+                : "App ID will appear automatically.");
 
     updateDeploymentButton();
     updateFlow();
@@ -981,6 +1078,7 @@ function runDeployment() {
     }
 
     const requestData = {
+        deployment_type: deploymentType,
         source_space_id: sourceSpace.value,
         app_id: selectedApp.value,
         app_name: selectedApp.textContent,
@@ -988,7 +1086,7 @@ function runDeployment() {
     };
 
     const title =
-        "[PORTAL DEPLOY] " + selectedApp.textContent;
+        "[PORTAL DEPLOY] [" + deploymentType + "] " + selectedApp.textContent;
 
     const body = JSON.stringify(requestData, null, 2);
 
