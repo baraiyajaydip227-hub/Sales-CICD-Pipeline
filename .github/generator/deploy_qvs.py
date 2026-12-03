@@ -11,8 +11,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / ".github" / "config" / "pipeline_config.json"
 
-TENANT_URL = os.getenv("QLIK_TENANT_URL", "").rstrip("/")
-ACCESS_TOKEN = os.getenv("QLIK_ACCESS_TOKEN", "")
+TENANT_URL = os.getenv(
+    "QLIK_TENANT_URL",
+    "https://52xj1t3hlziklhc.in.qlikcloud.com",
+).rstrip("/")
+ACCESS_TOKEN = os.getenv("QLIK_ACCESS_TOKEN", "").strip()
 
 APP_ID = (
     os.getenv("APP_ID", "").strip()
@@ -23,9 +26,12 @@ SOURCE_SPACE_ID = os.getenv("SOURCE_SPACE_ID", "").strip()
 TARGET_SPACE_ID = os.getenv("TARGET_SPACE_ID", "").strip()
 TARGET_ENV = os.getenv("TARGET_ENV", "").strip().upper()
 
+DELETE_WAIT_SECONDS = int(os.getenv("DELETE_WAIT_SECONDS", "120"))
+POLL_INTERVAL_SECONDS = 3
+
 
 # ---------------------------------------------------------
-# CONFIGURATION (NO DEPLOYMENT VALIDATION)
+# CONFIGURATION
 # ---------------------------------------------------------
 
 def load_config():
@@ -37,12 +43,10 @@ def load_config():
 
 
 def get_target_environment(config):
-    """Use TARGET_ENV when supplied; otherwise infer it from target space ID."""
     if TARGET_ENV:
         return TARGET_ENV
 
-    space_ids = config.get("space_ids", {})
-    for environment, space_id in space_ids.items():
+    for environment, space_id in config.get("space_ids", {}).items():
         if str(space_id) == TARGET_SPACE_ID:
             return str(environment).upper()
 
@@ -60,7 +64,7 @@ def api_request(
     content_type="application/json",
     timeout=180,
 ):
-    url = f"{TENANT_URL}{endpoint}"
+    url = endpoint if endpoint.startswith("https://") else f"{TENANT_URL}{endpoint}"
 
     headers = {
         "Authorization": f"Bearer {ACCESS_TOKEN}",
@@ -70,7 +74,7 @@ def api_request(
     if content_type:
         headers["Content-Type"] = content_type
 
-    if isinstance(body, dict):
+    if isinstance(body, (dict, list)):
         body = json.dumps(body).encode("utf-8")
 
     request = urllib.request.Request(
@@ -88,9 +92,5 @@ def api_request(
 
             try:
                 return json.loads(response_data.decode("utf-8"))
-            except json.JSONDecodeError:
+            except (UnicodeDecodeError, json.JSONDecodeError):
                 return response_data
-
-    except urllib.error.HTTPError as error:
-        error_body = error.read().decode("utf-8", errors="replace")
-        raise RuntimeError(
