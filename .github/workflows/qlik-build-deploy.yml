@@ -103,11 +103,24 @@ jobs:
           print(f"App ID: {app_id}")
           PY
 
+      # VALIDATE PYTHON FILES
       - name: Validate Python Scripts
         run: |
           python -m py_compile .github/generator/export_qvf.py
           python -m py_compile .github/generator/deploy_qvf.py
+          python -m py_compile .github/generator/validate_app_script.py
 
+      # NEW: QLIK LOAD SCRIPT VALIDATION
+      - name: Validate Qlik Application Load Script
+        env:
+          QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
+          QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_API_KEY }}
+          QLIK_APP_ID: ${{ inputs.app_id }}
+          APP_NAME: ${{ inputs.app_name }}
+        run: |
+          python .github/generator/validate_app_script.py
+
+      # EXPORT NO-DATA QVF
       - name: Export No-Data QVF
         env:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
@@ -120,6 +133,7 @@ jobs:
         run: |
           python .github/generator/export_qvf.py
 
+      # VERIFY QVF ARTIFACT
       - name: Verify QVF Artifact
         run: |
           python - <<'PY'
@@ -138,6 +152,7 @@ jobs:
           print(f"QVF artifact ready: {files[0].name}")
           PY
 
+      # UPLOAD QVF ARTIFACT
       - name: Upload QVF Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -152,7 +167,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: build-qvf
 
-    # GitHub Environment Approval Gate
+    # GITHUB ENVIRONMENT APPROVAL GATE
     environment:
       name: ${{ needs.build-qvf.outputs.target_env }}
 
@@ -165,12 +180,14 @@ jobs:
         with:
           python-version: "3.12"
 
+      # DOWNLOAD QVF ARTIFACT
       - name: Download QVF Artifact
         uses: actions/download-artifact@v4
         with:
           name: Qlik-QVF-Build-${{ github.run_number }}
           path: dist
 
+      # VERIFY DOWNLOADED ARTIFACT
       - name: Verify Downloaded Artifact
         run: |
           python - <<'PY'
@@ -189,6 +206,7 @@ jobs:
           print(f"Artifact verified: {files[0].name}")
           PY
 
+      # DEPLOY QVF
       - name: Deploy QVF
         env:
           QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
@@ -201,6 +219,7 @@ jobs:
         run: |
           python .github/generator/deploy_qvf.py
 
+      # DEPLOYMENT SUMMARY
       - name: Deployment Summary
         if: success()
         run: |
