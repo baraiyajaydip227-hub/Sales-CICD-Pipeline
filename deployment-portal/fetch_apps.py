@@ -72,15 +72,14 @@ def api_request(url):
 
 
 # ==========================================
-# FETCH ALL APPS FROM SPACE
+# FETCH ALL ITEMS FROM SPACE
 # ==========================================
 
-def fetch_space_apps(space_name, space_id):
+def fetch_space_items(space_name, space_id):
 
-    print(f"Fetching applications from {space_name}...")
+    print(f"Fetching Qlik items from {space_name}...")
 
     params = urlencode({
-        "resourceType": "app",
         "spaceId": space_id,
         "limit": 100,
         "noActions": "true"
@@ -88,7 +87,7 @@ def fetch_space_apps(space_name, space_id):
 
     next_url = f"{TENANT_URL}/api/v1/items?{params}"
 
-    applications = []
+    all_items = []
     visited_urls = set()
 
     while next_url:
@@ -109,33 +108,7 @@ def fetch_space_apps(space_name, space_id):
                 "Unexpected Qlik Items API response."
             )
 
-        for item in items:
-
-            # IMPORTANT:
-            # item["id"] = Qlik Item ID
-            # item["resourceId"] = Actual Qlik App ID
-
-            actual_app_id = item.get("resourceId")
-            app_name = item.get("name")
-
-            if not actual_app_id or not app_name:
-
-                print(
-                    "WARNING: Skipping application because "
-                    "resourceId or name is missing: "
-                    f"{app_name}"
-                )
-
-                continue
-
-            app = {
-                "id": actual_app_id,
-                "name": app_name,
-                "spaceId": space_id,
-                "spaceName": space_name
-            }
-
-            applications.append(app)
+        all_items.extend(items)
 
         next_link = (
             result.get("links", {})
@@ -143,15 +116,53 @@ def fetch_space_apps(space_name, space_id):
             .get("href")
         )
 
-        if next_link:
-            next_url = urljoin(
-                f"{TENANT_URL}/",
-                next_link
-            )
-        else:
-            next_url = None
+        next_url = (
+            urljoin(f"{TENANT_URL}/", next_link)
+            if next_link else None
+        )
 
-    applications.sort(
+    print(
+        f"{space_name}: {len(all_items)} total items found."
+    )
+
+    return all_items
+
+
+# ==========================================
+# EXTRACT APPS (QVF)
+# ==========================================
+
+def extract_apps(items, space_name, space_id):
+
+    applications = []
+    apps_by_id = {}
+
+    for item in items:
+
+        if item.get("resourceType") != "app":
+            continue
+
+        actual_app_id = item.get("resourceId")
+        app_name = item.get("name")
+
+        if not actual_app_id or not app_name:
+            print(
+                "WARNING: Skipping app because "
+                "resourceId or name is missing."
+            )
+            continue
+
+        app = {
+            "id": actual_app_id,
+            "name": app_name,
+            "spaceId": space_id,
+            "spaceName": space_name
+        }
+
+        apps_by_id[actual_app_id] = app
+
+    applications = sorted(
+        apps_by_id.values(),
         key=lambda x: x["name"].lower()
     )
 
@@ -161,6 +172,75 @@ def fetch_space_apps(space_name, space_id):
     )
 
     return applications
+
+
+# ==========================================
+# EXTRACT SCRIPTS (QVS)
+# ==========================================
+
+def extract_scripts(items, space_name, space_id):
+
+    scripts_by_id = {}
+
+    for item in items:
+
+        app_name = (
+            item.get("name")
+            or ""
+        )
+
+        attributes = item.get("resourceAttributes") or {}
+
+        technical_name = (
+            attributes.get("name")
+            or attributes.get("fileName")
+            or attributes.get("technicalName")
+            or ""
+        )
+
+        # Identify QVS files using their actual extension.
+        if not (
+            app_name.lower().endswith(".qvs")
+            or technical_name.lower().endswith(".qvs")
+        ):
+            continue
+
+        script_id = (
+            item.get("resourceId")
+            or item.get("id")
+        )
+
+        script_name = (
+            app_name
+            if app_name.lower().endswith(".qvs")
+            else technical_name
+        )
+
+        if not script_id or not script_name:
+            continue
+
+        script = {
+            "id": script_id,
+            "itemId": item.get("id"),
+            "name": script_name,
+            "spaceId": space_id,
+            "spaceName": space_name,
+            "resourceType": item.get("resourceType", "")
+        }
+
+        scripts_by_id[script_id] = script
+
+    scripts = sorted(
+        scripts_by_id.values(),
+        key=lambda x: x["name"].lower()
+    )
+
+    print(
+        f"{space_name}: {len(scripts)} "
+        "QVS scripts found."
+    )
+
+    return scripts
 
 
 # ==========================================
@@ -175,21 +255,37 @@ def main():
             "ERROR: QLIK_API_KEY environment variable is missing."
         )
 
-    all_apps = {
+    all_data = {
         "tenant": TENANT_URL,
         "spaces": {}
     }
 
     for space_name, space_id in SPACES.items():
 
-        apps = fetch_space_apps(
+        # Fetch all items only once per space.
+        items = fetch_space_items(
             space_name,
             space_id
         )
 
-        all_apps["spaces"][space_name] = {
+        # Extract App (QVF).
+        applications = extract_apps(
+            items,
+            space_name,
+            space_id
+        )
+
+        # Extract Script (QVS).
+        scripts = extract_scripts(
+            items,
+            space_name,
+            space_id
+        )
+
+        all_data["spaces"][space_name] = {
             "spaceId": space_id,
-            "applications": apps
+            "applications": applications,
+            "scripts": scripts
         }
 
     OUTPUT_FILE.parent.mkdir(
@@ -204,17 +300,37 @@ def main():
     ) as file:
 
         json.dump(
-            all_apps,
+            all_data,
             file,
             indent=4,
             ensure_ascii=False
         )
 
-    print("--------------------------------")
-    print("Qlik applications export completed.")
-    print(f"Output: {OUTPUT_FILE}")
-    print("--------------------------------")
+    print("\n" + "=" * 45)
+    print("QLIK APP AND SCRIPT EXPORT COMPLETED")
+    print("=" * 45)
+
+    for space_name, space_data in all_data["spaces"].items():
+
+        print(f"\n{space_name}")
+        print(
+            f"Applications: "
+            f"{len(space_data['applications'])}"
+        )
+        print(
+            f"Scripts: "
+            f"{len(space_data['scripts'])}"
+        )
+
+    print(f"\nOutput: {OUTPUT_FILE}")
 
 
 if __name__ == "__main__":
-    main()
+
+    try:
+        main()
+
+    except Exception as error:
+
+        print(f"\nERROR: {error}")
+        sys.exit(1)
