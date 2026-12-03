@@ -4,7 +4,7 @@ import os
 import sys
 import urllib.request
 import urllib.error
-from urllib.parse import urlencode, urlparse, urljoin
+from urllib.parse import urlencode, urlparse, urljoin, quote
 from pathlib import Path
 
 
@@ -49,9 +49,12 @@ def api_request(url):
 
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
-            return json.loads(
-                response.read().decode("utf-8")
-            )
+            body = response.read().decode("utf-8")
+
+            if not body:
+                return {}
+
+            return json.loads(body)
 
     except urllib.error.HTTPError as error:
 
@@ -72,18 +75,15 @@ def api_request(url):
 
 
 # ==========================================
-# FETCH RESOURCES FROM SPACE
+# FETCH ALL ITEMS FROM SPACE
 # ==========================================
 
-def fetch_space_resources(space_name, space_id, resource_type):
+def fetch_space_items(space_name, space_id):
 
-    print(
-        f"\nFetching {resource_type.upper()} resources "
-        f"from {space_name}..."
-    )
+    print(f"\nFetching Qlik catalog items from {space_name}...")
 
     params = urlencode({
-        "resourceType": resource_type,
+        "resourceType": "app",
         "spaceId": space_id,
         "limit": 100,
         "noActions": "true"
@@ -91,7 +91,7 @@ def fetch_space_resources(space_name, space_id, resource_type):
 
     next_url = f"{TENANT_URL}/api/v1/items?{params}"
 
-    resources = []
+    all_items = []
     visited_urls = set()
 
     while next_url:
@@ -112,39 +112,7 @@ def fetch_space_resources(space_name, space_id, resource_type):
                 "Unexpected Qlik Items API response."
             )
 
-        for item in items:
-
-            actual_resource_id = item.get("resourceId")
-            item_id = item.get("id")
-            resource_name = item.get("name")
-
-            item_space_id = item.get("spaceId")
-
-            if item_space_id != space_id:
-                continue
-
-            if not resource_name:
-                print(
-                    f"WARNING: Skipping item without name: {item_id}"
-                )
-                continue
-
-            if not actual_resource_id:
-                print(
-                    f"WARNING: Skipping {resource_name}; "
-                    "resourceId is missing."
-                )
-                continue
-
-            resource = {
-                "id": actual_resource_id,
-                "itemId": item_id,
-                "name": resource_name,
-                "spaceId": space_id,
-                "spaceName": space_name
-            }
-
-            resources.append(resource)
+        all_items.extend(items)
 
         next_link = (
             result.get("links", {})
@@ -152,64 +120,165 @@ def fetch_space_resources(space_name, space_id, resource_type):
             .get("href")
         )
 
-        if next_link:
-            next_url = urljoin(
-                f"{TENANT_URL}/",
-                next_link
-            )
-        else:
-            next_url = None
+        next_url = (
+            urljoin(f"{TENANT_URL}/", next_link)
+            if next_link else None
+        )
 
-    # Remove duplicate resources by actual resource ID.
-    unique_resources = {
-        resource["id"]: resource
-        for resource in resources
+    print(
+        f"{space_name}: {len(all_items)} catalog items found."
+    )
+
+    return all_items
+
+
+# ==========================================
+# GET APP / SCRIPT USAGE
+# ==========================================
+
+def get_resource_details(resource_id):
+
+    encoded_id = quote(resource_id, safe="")
+
+    url = f"{TENANT_URL}/api/v1/apps/{encoded_id}"
+
+    result = api_request(url)
+
+    attributes = result.get("attributes") or {}
+
+    return {
+        "usage": (
+            attributes.get("usage")
+            or result.get("usage")
+            or ""
+        ),
+        "name": (
+            attributes.get("name")
+            or result.get("name")
+            or ""
+        ),
+        "spaceId": (
+            attributes.get("spaceId")
+            or result.get("spaceId")
+            or ""
+        )
     }
 
-    resources = sorted(
-        unique_resources.values(),
+
+# ==========================================
+# CLASSIFY APPS AND SCRIPTS
+# ==========================================
+
+def classify_resources(items, space_name, space_id):
+
+    applications = []
+    scripts = []
+
+    print(
+        f"\nIdentifying App (QVF) and Script (QVS) "
+        f"resources in {space_name}..."
+    )
+
+    for item in items:
+
+        resource_id = item.get("resourceId")
+        item_id = item.get("id")
+        item_name = item.get("name") or ""
+
+        attributes = item.get("resourceAttributes") or {}
+
+        if not resource_id:
+            print(
+                f"WARNING: Resource ID missing for {item_name}. "
+                "Skipping."
+            )
+            continue
+
+        # First check usage from catalog item metadata.
+        usage = (
+            attributes.get("usage")
+            or item.get("usage")
+            or ""
+        )
+
+        detail_name = ""
+        detail_space_id = ""
+
+        # If usage is not available, fetch resource details.
+        if not usage:
+
+            print(
+                f"Checking resource details: {item_name}"
+            )
+
+            details = get_resource_details(resource_id)
+
+            usage = details["usage"]
+            detail_name = details["name"]
+            detail_space_id = details["spaceId"]
+
+        resource_name = (
+            item_name
+            or detail_name
+        )
+
+        resource_space_id = (
+            item.get("spaceId")
+            or attributes.get("spaceId")
+            or detail_space_id
+        )
+
+        if resource_space_id and resource_space_id != space_id:
+            print(
+                f"Skipping {resource_name}: "
+                "resource belongs to another space."
+            )
+            continue
+
+        resource = {
+            "id": resource_id,
+            "itemId": item_id,
+            "name": resource_name,
+            "spaceId": space_id,
+            "spaceName": space_name
+        }
+
+        usage = str(usage).upper()
+
+        if usage == "ANALYTICS":
+
+            applications.append(resource)
+
+            print(
+                f"APP (QVF): {resource_name} | "
+                f"ID: {resource_id}"
+            )
+
+        elif usage == "DATA_PREPARATION":
+
+            scripts.append(resource)
+
+            print(
+                f"SCRIPT (QVS): {resource_name} | "
+                f"ID: {resource_id}"
+            )
+
+        else:
+
+            print(
+                f"SKIPPED: {resource_name} | "
+                f"Usage: {usage or 'NOT FOUND'}"
+            )
+
+    applications.sort(
         key=lambda x: x["name"].lower()
     )
 
-    print(
-        f"{space_name}: {len(resources)} "
-        f"{resource_type.upper()} resources found."
+    scripts.sort(
+        key=lambda x: x["name"].lower()
     )
 
-    for resource in resources:
-        print(
-            f"{resource_type.upper()}: {resource['name']} | "
-            f"Resource ID: {resource['id']} | "
-            f"Item ID: {resource['itemId']}"
-        )
-
-    return resources
-
-
-# ==========================================
-# FETCH APPS (QVF)
-# ==========================================
-
-def fetch_space_apps(space_name, space_id):
-
-    return fetch_space_resources(
-        space_name,
-        space_id,
-        "app"
-    )
-
-
-# ==========================================
-# FETCH SCRIPTS (QVS)
-# ==========================================
-
-def fetch_space_scripts(space_name, space_id):
-
-    return fetch_space_resources(
-        space_name,
-        space_id,
-        "script"
-    )
+    return applications, scripts
 
 
 # ==========================================
@@ -234,24 +303,27 @@ def main():
         print(f"PROCESSING SPACE: {space_name}")
         print("=" * 45)
 
-        # Fetch App (QVF)
-        applications = fetch_space_apps(
+        # STEP 1: Fetch catalog items.
+        items = fetch_space_items(
             space_name,
             space_id
         )
 
-        # Fetch standalone Script (QVS)
-        scripts = fetch_space_scripts(
+        # STEP 2: Classify using Qlik usage metadata.
+        applications, scripts = classify_resources(
+            items,
             space_name,
             space_id
         )
 
+        # STEP 3: Store both lists.
         all_data["spaces"][space_name] = {
             "spaceId": space_id,
             "applications": applications,
             "scripts": scripts
         }
 
+    # STEP 4: Write apps.json.
     OUTPUT_FILE.parent.mkdir(
         parents=True,
         exist_ok=True
@@ -270,6 +342,7 @@ def main():
             ensure_ascii=False
         )
 
+    # STEP 5: Summary.
     print("\n" + "=" * 45)
     print("QLIK APP AND SCRIPT EXPORT COMPLETED")
     print("=" * 45)
