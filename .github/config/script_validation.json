@@ -1,0 +1,9 @@
+
+{
+  "blocked_paths": [
+    {
+      "pattern": "[lib://SBX:DataFiles/",
+      "reason": "SBX DataFiles path is not allowed for deployment."
+    }
+  ]
+}
