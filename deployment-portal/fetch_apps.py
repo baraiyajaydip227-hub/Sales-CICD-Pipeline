@@ -72,40 +72,30 @@ def api_request(url):
 
 
 # ==========================================
-# FETCH ALL ITEMS FROM SPACE
+# PAGINATION
 # ==========================================
 
-def fetch_space_items(space_name, space_id):
-
-    print(f"Fetching Qlik items from {space_name}...")
-
-    params = urlencode({
-        "spaceId": space_id,
-        "limit": 100,
-        "noActions": "true"
-    })
-
-    next_url = f"{TENANT_URL}/api/v1/items?{params}"
+def get_paginated_data(url):
 
     all_items = []
     visited_urls = set()
 
-    while next_url:
+    while url:
 
-        if next_url in visited_urls:
+        if url in visited_urls:
             raise RuntimeError(
                 "Duplicate pagination URL detected."
             )
 
-        visited_urls.add(next_url)
+        visited_urls.add(url)
 
-        result = api_request(next_url)
+        result = api_request(url)
 
         items = result.get("data", [])
 
         if not isinstance(items, list):
             raise RuntimeError(
-                "Unexpected Qlik Items API response."
+                "Unexpected Qlik API response."
             )
 
         all_items.extend(items)
@@ -116,50 +106,49 @@ def fetch_space_items(space_name, space_id):
             .get("href")
         )
 
-        next_url = (
+        url = (
             urljoin(f"{TENANT_URL}/", next_link)
             if next_link else None
         )
-
-    print(
-        f"{space_name}: {len(all_items)} total items found."
-    )
 
     return all_items
 
 
 # ==========================================
-# EXTRACT APPS (QVF)
+# FETCH APPS (QVF)
 # ==========================================
 
-def extract_apps(items, space_name, space_id):
+def fetch_space_apps(space_name, space_id):
 
-    applications = []
+    print(f"\nFetching applications from {space_name}...")
+
+    params = urlencode({
+        "resourceType": "app",
+        "spaceId": space_id,
+        "limit": 100,
+        "noActions": "true"
+    })
+
+    url = f"{TENANT_URL}/api/v1/items?{params}"
+
+    items = get_paginated_data(url)
+
     apps_by_id = {}
 
     for item in items:
-
-        if item.get("resourceType") != "app":
-            continue
 
         actual_app_id = item.get("resourceId")
         app_name = item.get("name")
 
         if not actual_app_id or not app_name:
-            print(
-                "WARNING: Skipping app because "
-                "resourceId or name is missing."
-            )
             continue
 
-        app = {
+        apps_by_id[actual_app_id] = {
             "id": actual_app_id,
             "name": app_name,
             "spaceId": space_id,
             "spaceName": space_name
         }
-
-        apps_by_id[actual_app_id] = app
 
     applications = sorted(
         apps_by_id.values(),
@@ -175,60 +164,97 @@ def extract_apps(items, space_name, space_id):
 
 
 # ==========================================
-# EXTRACT SCRIPTS (QVS)
+# GET SPACE DATAFILES CONNECTION
 # ==========================================
 
-def extract_scripts(items, space_name, space_id):
+def get_space_datafiles_connection(space_name, space_id):
+
+    print(
+        f"\nFinding DataFiles connection for {space_name}..."
+    )
+
+    params = urlencode({
+        "spaceId": space_id,
+        "limit": 1000
+    })
+
+    url = (
+        f"{TENANT_URL}/api/v1/data-files/connections?"
+        f"{params}"
+    )
+
+    connections = get_paginated_data(url)
+
+    matching_connections = [
+        connection
+        for connection in connections
+        if connection.get("spaceId") == space_id
+    ]
+
+    if not matching_connections:
+        raise RuntimeError(
+            f"No DataFiles connection found for {space_name}."
+        )
+
+    connection = matching_connections[0]
+
+    print(
+        f"DataFiles connection found: "
+        f"{connection.get('name')} | "
+        f"ID: {connection.get('id')}"
+    )
+
+    return connection["id"]
+
+
+# ==========================================
+# FETCH SCRIPTS (QVS)
+# ==========================================
+
+def fetch_space_scripts(space_name, space_id):
+
+    print(f"\nFetching QVS scripts from {space_name}...")
+
+    connection_id = get_space_datafiles_connection(
+        space_name,
+        space_id
+    )
+
+    params = urlencode({
+        "connectionId": connection_id,
+        "limit": 1000,
+        "allowInternalFiles": "false"
+    })
+
+    url = f"{TENANT_URL}/api/v1/data-files?{params}"
+
+    files = get_paginated_data(url)
 
     scripts_by_id = {}
 
-    for item in items:
+    for file_item in files:
 
-        app_name = (
-            item.get("name")
-            or ""
-        )
+        file_name = file_item.get("name", "")
 
-        attributes = item.get("resourceAttributes") or {}
-
-        technical_name = (
-            attributes.get("name")
-            or attributes.get("fileName")
-            or attributes.get("technicalName")
-            or ""
-        )
-
-        # Identify QVS files using their actual extension.
-        if not (
-            app_name.lower().endswith(".qvs")
-            or technical_name.lower().endswith(".qvs")
-        ):
+        if not file_name.lower().endswith(".qvs"):
             continue
 
-        script_id = (
-            item.get("resourceId")
-            or item.get("id")
-        )
-
-        script_name = (
-            app_name
-            if app_name.lower().endswith(".qvs")
-            else technical_name
-        )
-
-        if not script_id or not script_name:
+        if file_item.get("folder") is True:
             continue
 
-        script = {
-            "id": script_id,
-            "itemId": item.get("id"),
-            "name": script_name,
+        file_id = file_item.get("id")
+
+        if not file_id:
+            continue
+
+        scripts_by_id[file_id] = {
+            "id": file_id,
+            "name": file_name,
             "spaceId": space_id,
             "spaceName": space_name,
-            "resourceType": item.get("resourceType", "")
+            "connectionId": connection_id,
+            "size": file_item.get("size", 0)
         }
-
-        scripts_by_id[script_id] = script
 
     scripts = sorted(
         scripts_by_id.values(),
@@ -239,6 +265,14 @@ def extract_scripts(items, space_name, space_id):
         f"{space_name}: {len(scripts)} "
         "QVS scripts found."
     )
+
+    for script in scripts:
+
+        print(
+            f"Script: {script['name']} | "
+            f"ID: {script['id']} | "
+            f"Size: {script['size']}"
+        )
 
     return scripts
 
@@ -262,22 +296,18 @@ def main():
 
     for space_name, space_id in SPACES.items():
 
-        # Fetch all items only once per space.
-        items = fetch_space_items(
+        print("\n" + "=" * 45)
+        print(f"PROCESSING SPACE: {space_name}")
+        print("=" * 45)
+
+        # App (QVF)
+        applications = fetch_space_apps(
             space_name,
             space_id
         )
 
-        # Extract App (QVF).
-        applications = extract_apps(
-            items,
-            space_name,
-            space_id
-        )
-
-        # Extract Script (QVS).
-        scripts = extract_scripts(
-            items,
+        # Script (QVS)
+        scripts = fetch_space_scripts(
             space_name,
             space_id
         )
