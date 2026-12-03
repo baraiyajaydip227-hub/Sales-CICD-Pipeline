@@ -1,96 +1,96 @@
 import json
 import os
 import sys
+import time
+import urllib.parse
+import urllib.request
+import urllib.error
 from pathlib import Path
-
-import requests
 
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / ".github" / "config" / "pipeline_config.json"
 
 TENANT_URL = os.getenv("QLIK_TENANT_URL", "").rstrip("/")
-ACCESS_TOKEN = os.getenv("QLIK_ACCESS_TOKEN", "").strip()
+ACCESS_TOKEN = os.getenv("QLIK_ACCESS_TOKEN", "")
 
-APP_ID = os.getenv("APP_ID", "").strip()
-APP_NAME = os.getenv("APP_NAME", os.getenv("SCRIPT_NAME", "")).strip()
+APP_ID = (
+    os.getenv("APP_ID", "").strip()
+    or os.getenv("SOURCE_APP_ID", "").strip()
+)
+APP_NAME = os.getenv("APP_NAME", "").strip()
 SOURCE_SPACE_ID = os.getenv("SOURCE_SPACE_ID", "").strip()
 TARGET_SPACE_ID = os.getenv("TARGET_SPACE_ID", "").strip()
-
-ALLOWED_SOURCE_ENVIRONMENTS = {"SBX", "DEV"}
-ALLOWED_TARGET_ENVIRONMENTS = {"SBX", "DEV", "UAT", "PROD"}
-TIMEOUT = 90
+TARGET_ENV = os.getenv("TARGET_ENV", "").strip().upper()
 
 
-def stop(message):
-    raise SystemExit(f"ERROR: {message}")
-
+# ---------------------------------------------------------
+# CONFIGURATION (NO DEPLOYMENT VALIDATION)
+# ---------------------------------------------------------
 
 def load_config():
-    if not CONFIG_PATH.is_file():
-        stop(f"Configuration file not found: {CONFIG_PATH}")
+    if not CONFIG_PATH.exists():
+        raise FileNotFoundError(f"Config file not found: {CONFIG_PATH}")
 
-    try:
-        with CONFIG_PATH.open("r", encoding="utf-8") as file:
-            return json.load(file)
-    except (OSError, json.JSONDecodeError) as exc:
-        stop(f"Unable to read pipeline configuration: {exc}")
+    with open(CONFIG_PATH, "r", encoding="utf-8") as file:
+        return json.load(file)
 
 
-def validate_inputs(config):
-    missing = [
-        name
-        for name, value in {
-            "QLIK_TENANT_URL": TENANT_URL,
-            "QLIK_ACCESS_TOKEN": ACCESS_TOKEN,
-            "APP_ID": APP_ID,
-            "SOURCE_SPACE_ID": SOURCE_SPACE_ID,
-            "TARGET_SPACE_ID": TARGET_SPACE_ID,
-        }.items()
-        if not value
-    ]
-    if missing:
-        stop("Missing required environment variables: " + ", ".join(missing))
+def get_target_environment(config):
+    """Use TARGET_ENV when supplied; otherwise infer it from target space ID."""
+    if TARGET_ENV:
+        return TARGET_ENV
 
-    spaces = config.get("space_ids", {})
-    source_matches = [
-        env for env, space_id in spaces.items()
-        if space_id == SOURCE_SPACE_ID
-    ]
-    target_matches = [
-        env for env, space_id in spaces.items()
-        if space_id == TARGET_SPACE_ID
-    ]
+    space_ids = config.get("space_ids", {})
+    for environment, space_id in space_ids.items():
+        if str(space_id) == TARGET_SPACE_ID:
+            return str(environment).upper()
 
-    if len(source_matches) != 1:
-        stop("SOURCE_SPACE_ID is not uniquely configured in pipeline_config.json.")
-    if len(target_matches) != 1:
-        stop("TARGET_SPACE_ID is not uniquely configured in pipeline_config.json.")
-
-    source_env = source_matches[0].upper()
-    target_env = target_matches[0].upper()
-
-    if source_env not in ALLOWED_SOURCE_ENVIRONMENTS:
-        stop("QVS source must be SBX or DEV.")
-    if target_env not in ALLOWED_TARGET_ENVIRONMENTS:
-        stop("Target must be SBX, DEV, UAT or PROD.")
-    if SOURCE_SPACE_ID == TARGET_SPACE_ID:
-        stop("Source and target spaces cannot be the same.")
-
-    return source_env, target_env
+    return ""
 
 
-def api_request(method, path, *, params=None, files=None):
-    url = f"{TENANT_URL}{path}"
+# ---------------------------------------------------------
+# API HELPERS
+# ---------------------------------------------------------
+
+def api_request(
+    endpoint,
+    method="GET",
+    body=None,
+    content_type="application/json",
+    timeout=180,
+):
+    url = f"{TENANT_URL}{endpoint}"
+
     headers = {
         "Authorization": f"Bearer {ACCESS_TOKEN}",
         "Accept": "application/json",
     }
 
+    if content_type:
+        headers["Content-Type"] = content_type
+
+    if isinstance(body, dict):
+        body = json.dumps(body).encode("utf-8")
+
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers=headers,
+        method=method,
+    )
+
     try:
-        response = requests.request(
-            method=method,
-            url=url,
-            headers=headers,
-            params=params,
-            files=files,
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            response_data = response.read()
+            if not response_data:
+                return {}
+
+            try:
+                return json.loads(response_data.decode("utf-8"))
+            except json.JSONDecodeError:
+                return response_data
+
+    except urllib.error.HTTPError as error:
+        error_body = error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(
