@@ -72,33 +72,79 @@ def api_request(url):
 
 
 # ==========================================
-# PAGINATION
+# FETCH RESOURCES FROM SPACE
 # ==========================================
 
-def get_paginated_data(url):
+def fetch_space_resources(space_name, space_id, resource_type):
 
-    all_items = []
+    print(
+        f"\nFetching {resource_type.upper()} resources "
+        f"from {space_name}..."
+    )
+
+    params = urlencode({
+        "resourceType": resource_type,
+        "spaceId": space_id,
+        "limit": 100,
+        "noActions": "true"
+    })
+
+    next_url = f"{TENANT_URL}/api/v1/items?{params}"
+
+    resources = []
     visited_urls = set()
 
-    while url:
+    while next_url:
 
-        if url in visited_urls:
+        if next_url in visited_urls:
             raise RuntimeError(
                 "Duplicate pagination URL detected."
             )
 
-        visited_urls.add(url)
+        visited_urls.add(next_url)
 
-        result = api_request(url)
+        result = api_request(next_url)
 
         items = result.get("data", [])
 
         if not isinstance(items, list):
             raise RuntimeError(
-                "Unexpected Qlik API response."
+                "Unexpected Qlik Items API response."
             )
 
-        all_items.extend(items)
+        for item in items:
+
+            actual_resource_id = item.get("resourceId")
+            item_id = item.get("id")
+            resource_name = item.get("name")
+
+            item_space_id = item.get("spaceId")
+
+            if item_space_id != space_id:
+                continue
+
+            if not resource_name:
+                print(
+                    f"WARNING: Skipping item without name: {item_id}"
+                )
+                continue
+
+            if not actual_resource_id:
+                print(
+                    f"WARNING: Skipping {resource_name}; "
+                    "resourceId is missing."
+                )
+                continue
+
+            resource = {
+                "id": actual_resource_id,
+                "itemId": item_id,
+                "name": resource_name,
+                "spaceId": space_id,
+                "spaceName": space_name
+            }
+
+            resources.append(resource)
 
         next_link = (
             result.get("links", {})
@@ -106,12 +152,38 @@ def get_paginated_data(url):
             .get("href")
         )
 
-        url = (
-            urljoin(f"{TENANT_URL}/", next_link)
-            if next_link else None
+        if next_link:
+            next_url = urljoin(
+                f"{TENANT_URL}/",
+                next_link
+            )
+        else:
+            next_url = None
+
+    # Remove duplicate resources by actual resource ID.
+    unique_resources = {
+        resource["id"]: resource
+        for resource in resources
+    }
+
+    resources = sorted(
+        unique_resources.values(),
+        key=lambda x: x["name"].lower()
+    )
+
+    print(
+        f"{space_name}: {len(resources)} "
+        f"{resource_type.upper()} resources found."
+    )
+
+    for resource in resources:
+        print(
+            f"{resource_type.upper()}: {resource['name']} | "
+            f"Resource ID: {resource['id']} | "
+            f"Item ID: {resource['itemId']}"
         )
 
-    return all_items
+    return resources
 
 
 # ==========================================
@@ -120,91 +192,11 @@ def get_paginated_data(url):
 
 def fetch_space_apps(space_name, space_id):
 
-    print(f"\nFetching applications from {space_name}...")
-
-    params = urlencode({
-        "resourceType": "app",
-        "spaceId": space_id,
-        "limit": 100,
-        "noActions": "true"
-    })
-
-    url = f"{TENANT_URL}/api/v1/items?{params}"
-
-    items = get_paginated_data(url)
-
-    apps_by_id = {}
-
-    for item in items:
-
-        actual_app_id = item.get("resourceId")
-        app_name = item.get("name")
-
-        if not actual_app_id or not app_name:
-            continue
-
-        apps_by_id[actual_app_id] = {
-            "id": actual_app_id,
-            "name": app_name,
-            "spaceId": space_id,
-            "spaceName": space_name
-        }
-
-    applications = sorted(
-        apps_by_id.values(),
-        key=lambda x: x["name"].lower()
+    return fetch_space_resources(
+        space_name,
+        space_id,
+        "app"
     )
-
-    print(
-        f"{space_name}: {len(applications)} "
-        "applications found."
-    )
-
-    return applications
-
-
-# ==========================================
-# GET SPACE DATAFILES CONNECTION
-# ==========================================
-
-def get_space_datafiles_connection(space_name, space_id):
-
-    print(
-        f"\nFinding DataFiles connection for {space_name}..."
-    )
-
-    params = urlencode({
-        "spaceId": space_id,
-        "limit": 1000
-    })
-
-    url = (
-        f"{TENANT_URL}/api/v1/data-files/connections?"
-        f"{params}"
-    )
-
-    connections = get_paginated_data(url)
-
-    matching_connections = [
-        connection
-        for connection in connections
-        if connection.get("spaceId") == space_id
-    ]
-
-    if not matching_connections:
-        raise RuntimeError(
-            f"No DataFiles connection found for {space_name}."
-        )
-
-    connection = matching_connections[0]
-
-    print(
-        f"DataFiles connection found: "
-        f"{connection.get('name')} | "
-        f"ID: {connection.get('id')}"
-    )
-
-    return connection["id"]
 
 
 # ==========================================
@@ -213,68 +205,11 @@ def get_space_datafiles_connection(space_name, space_id):
 
 def fetch_space_scripts(space_name, space_id):
 
-    print(f"\nFetching QVS scripts from {space_name}...")
-
-    connection_id = get_space_datafiles_connection(
+    return fetch_space_resources(
         space_name,
-        space_id
+        space_id,
+        "script"
     )
-
-    params = urlencode({
-        "connectionId": connection_id,
-        "limit": 1000,
-        "allowInternalFiles": "false"
-    })
-
-    url = f"{TENANT_URL}/api/v1/data-files?{params}"
-
-    files = get_paginated_data(url)
-
-    scripts_by_id = {}
-
-    for file_item in files:
-
-        file_name = file_item.get("name", "")
-
-        if not file_name.lower().endswith(".qvs"):
-            continue
-
-        if file_item.get("folder") is True:
-            continue
-
-        file_id = file_item.get("id")
-
-        if not file_id:
-            continue
-
-        scripts_by_id[file_id] = {
-            "id": file_id,
-            "name": file_name,
-            "spaceId": space_id,
-            "spaceName": space_name,
-            "connectionId": connection_id,
-            "size": file_item.get("size", 0)
-        }
-
-    scripts = sorted(
-        scripts_by_id.values(),
-        key=lambda x: x["name"].lower()
-    )
-
-    print(
-        f"{space_name}: {len(scripts)} "
-        "QVS scripts found."
-    )
-
-    for script in scripts:
-
-        print(
-            f"Script: {script['name']} | "
-            f"ID: {script['id']} | "
-            f"Size: {script['size']}"
-        )
-
-    return scripts
 
 
 # ==========================================
@@ -284,7 +219,6 @@ def fetch_space_scripts(space_name, space_id):
 def main():
 
     if not API_KEY:
-
         sys.exit(
             "ERROR: QLIK_API_KEY environment variable is missing."
         )
@@ -300,13 +234,13 @@ def main():
         print(f"PROCESSING SPACE: {space_name}")
         print("=" * 45)
 
-        # App (QVF)
+        # Fetch App (QVF)
         applications = fetch_space_apps(
             space_name,
             space_id
         )
 
-        # Script (QVS)
+        # Fetch standalone Script (QVS)
         scripts = fetch_space_scripts(
             space_name,
             space_id
