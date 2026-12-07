@@ -672,6 +672,15 @@ button:disabled {
     animation:none; font-size:11px;
 }
 .back-button::before { display:none; }
+#createStatus {
+    min-height: 14px;
+    margin-top: 9px;
+    text-align: center;
+    color: #9eb8b8;
+    font-size: 10px;
+    overflow-wrap: anywhere;
+}
+#createStatus.error { color: #ff9c9c; }
 @media (max-width:600px) {
     .operation-menu { grid-template-columns:1fr; }
 }
@@ -744,11 +753,12 @@ button:disabled {
                 <option value="6b07e76a3cb3d1a70bf4f769">SBX</option>
                 <option value="6b07e72749b620f2cf60c3fd">DEV</option>
             </select>
-            <div class="info">The generated QVF will be created/deployed in this target Shared Space.</div>
+            <div class="info">The new app will be created in this target Shared Space. Source and Target cannot be the same.</div>
         </div>
 
         <button type="button" id="createAppBtn" disabled>CREATE APP</button>
         <div id="createStatus" role="status" aria-live="polite"></div>
+        <div class="footer">SECURE APPLICATION DEPLOYMENT</div>
     </section>
 
     <section class="operation-panel active" id="mergePanel">
@@ -1238,46 +1248,40 @@ function showPanel(mode) {
 createModeBtn.addEventListener("click", () => showPanel("CREATE"));
 mergeModeBtn.addEventListener("click", () => showPanel("MERGE"));
 
-function loadCreateScripts() {
-    createScript.innerHTML = '<option value="">Loading scripts...</option>';
-    createScript.disabled = true;
-    createStatus.textContent = "";
+/* ---------- Create Application ---------- */
 
-    if (!createSourceSpace.value) {
-        createScript.innerHTML = '<option value="">Select Source Shared Space First</option>';
-        updateCreateButton();
-        return;
+let createAppsData = null;
+let createScriptLoadToken = 0;
+
+/* Uses the already loaded apps.json; falls back to its own fetch if the
+   main loader has not finished yet. The Merge loader is not touched. */
+async function getCreateAppsData() {
+    if (appsData && appsData.spaces) return appsData;
+    if (createAppsData && createAppsData.spaces) return createAppsData;
+
+    const response = await fetch(
+        APPS_JSON_URL + "?t=" + Date.now(),
+        { cache: "no-store" }
+    );
+    if (!response.ok) {
+        throw new Error("Unable to load apps.json.");
     }
-    if (!appsData || !appsData.spaces) {
-        createScript.innerHTML = '<option value="">Script data unavailable</option>';
-        createStatus.textContent = "ERROR: apps.json data is unavailable.";
-        updateCreateButton();
-        return;
+    const data = await response.json();
+    if (!data || !data.spaces) {
+        throw new Error("Invalid application data.");
     }
+    createAppsData = data;
+    return data;
+}
 
-    const selectedSpace = Object.values(appsData.spaces)
-        .find(space => space.spaceId === createSourceSpace.value);
+function setCreateStatus(message, isError) {
+    createStatus.textContent = message || "";
+    createStatus.classList.toggle("error", !!isError);
+}
 
-    const scripts = selectedSpace && Array.isArray(selectedSpace.scripts)
-        ? selectedSpace.scripts : [];
-
-    createScript.innerHTML = '<option value="">Select Data Model Script</option>';
-    scripts.forEach(script => {
-        const option = document.createElement("option");
-        option.value = script.id;
-        option.textContent = script.name;
-        createScript.appendChild(option);
-    });
-
-    createScript.disabled = scripts.length === 0;
-    if (scripts.length === 0) {
-        createScript.innerHTML = '<option value="">No Scripts Found</option>';
-        createStatus.textContent =
-            "No scripts found for this space. Ensure apps.json contains its scripts list.";
-    } else {
-        createStatus.textContent = scripts.length + " script(s) loaded.";
-    }
-    updateCreateButton();
+function isCreateSameSpace() {
+    return !!createSourceSpace.value &&
+           createSourceSpace.value === createTargetSpace.value;
 }
 
 function updateCreateButton() {
@@ -1285,27 +1289,110 @@ function updateCreateButton() {
         !createSourceSpace.value ||
         !createScript.value ||
         !createAppName.value.trim() ||
-        !createTargetSpace.value;
+        !createTargetSpace.value ||
+        isCreateSameSpace();
+}
 
-    createStatus.textContent = "";
+/* Shows / clears the same-space error without wiping other messages */
+function refreshCreateValidation() {
+    if (isCreateSameSpace()) {
+        setCreateStatus(
+            "ERROR: Source and Target Shared Spaces cannot be the same.",
+            true
+        );
+    } else if (createStatus.classList.contains("error")) {
+        setCreateStatus("");
+    }
+    updateCreateButton();
+}
+
+async function loadCreateScripts() {
+    const token = ++createScriptLoadToken;
+    createScript.disabled = true;
+
+    if (!createSourceSpace.value) {
+        createScript.innerHTML =
+            '<option value="">Select Source Shared Space First</option>';
+        setCreateStatus("");
+        refreshCreateValidation();
+        return;
+    }
+
+    createScript.innerHTML = '<option value="">Loading scripts...</option>';
+    setCreateStatus("");
+    updateCreateButton();
+
+    let data;
+    try {
+        data = await getCreateAppsData();
+    } catch (error) {
+        if (token !== createScriptLoadToken) return;
+        createScript.innerHTML =
+            '<option value="">Script data unavailable</option>';
+        setCreateStatus("ERROR: " + error.message, true);
+        updateCreateButton();
+        return;
+    }
+
+    // A newer Source selection happened while loading
+    if (token !== createScriptLoadToken) return;
+
+    const selectedSpace = Object.values(data.spaces)
+        .find(space => space.spaceId === createSourceSpace.value);
+
+    const scripts = selectedSpace && Array.isArray(selectedSpace.scripts)
+        ? selectedSpace.scripts.filter(script => script && script.id && script.name)
+        : [];
+
+    if (scripts.length === 0) {
+        createScript.innerHTML = '<option value="">No Scripts Found</option>';
+        createScript.disabled = true;
+        setCreateStatus(
+            "No scripts found for this space. Ensure apps.json contains its scripts list."
+        );
+    } else {
+        createScript.innerHTML =
+            '<option value="">Select Data Model Script</option>';
+        scripts.forEach(script => {
+            const option = document.createElement("option");
+            option.value = script.id;
+            option.textContent = script.name;
+            createScript.appendChild(option);
+        });
+        createScript.disabled = false;
+        setCreateStatus(scripts.length + " script(s) loaded.");
+    }
+
+    refreshCreateValidation();
 }
 
 createSourceSpace.addEventListener("change", loadCreateScripts);
+createSourceSpace.addEventListener("change", refreshCreateValidation);
 createScript.addEventListener("change", updateCreateButton);
 createAppName.addEventListener("input", updateCreateButton);
-createTargetSpace.addEventListener("change", updateCreateButton);
+createTargetSpace.addEventListener("change", refreshCreateValidation);
 
 /*
- * This creates a GitHub issue request for the NEW create-app workflow.
- * A separate GitHub Actions workflow must listen for [PORTAL CREATE],
- * build the QVF from the selected QVS, and deploy it to target_space_id.
+ * Creates a GitHub issue request for the create-app workflow.
+ * create-app-from-script.yml listens for the [PORTAL CREATE] title,
+ * runs create_app_from_script.py and creates the app in target_space_id.
+ * No reload is requested from the portal.
  */
 function requestCreateApplication() {
     const selectedScript = createScript.options[createScript.selectedIndex];
+    const newAppName = createAppName.value.trim();
 
     if (!createSourceSpace.value || !selectedScript || !selectedScript.value ||
-        !createAppName.value.trim() || !createTargetSpace.value) {
-        createStatus.textContent = "Please complete all fields.";
+        !newAppName || !createTargetSpace.value) {
+        setCreateStatus("Please complete all fields.", true);
+        return;
+    }
+
+    if (createSourceSpace.value === createTargetSpace.value) {
+        setCreateStatus(
+            "ERROR: Source and Target Shared Spaces cannot be the same.",
+            true
+        );
         return;
     }
 
@@ -1314,16 +1401,16 @@ function requestCreateApplication() {
         source_space_id: createSourceSpace.value,
         script_id: selectedScript.value,
         script_name: selectedScript.textContent,
-        app_name: createAppName.value.trim(),
+        app_name: newAppName,
         target_space_id: createTargetSpace.value
     };
 
-    const title = "[PORTAL CREATE] " + createAppName.value.trim();
+    const title = "[PORTAL CREATE] " + newAppName;
     const issueUrl = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/issues/new`
         + "?title=" + encodeURIComponent(title)
         + "&body=" + encodeURIComponent(JSON.stringify(requestData, null, 2));
 
-    createStatus.textContent = "Opening GitHub create-application request...";
+    setCreateStatus("Opening GitHub create-application request...");
     window.location.href = issueUrl;
 }
 
