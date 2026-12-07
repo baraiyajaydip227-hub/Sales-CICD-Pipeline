@@ -45,9 +45,7 @@ def qlik_api(method, endpoint, **kwargs):
         except ValueError:
             error = response.text
 
-        fail(
-            f"Qlik API Error: HTTP {response.status_code}: {error}"
-        )
+        fail(f"Qlik API Error: HTTP {response.status_code}: {error}")
 
     if not response.content:
         return {}
@@ -56,7 +54,6 @@ def qlik_api(method, endpoint, **kwargs):
 
 
 def load_request():
-
     event_path = os.getenv("GITHUB_EVENT_PATH")
 
     if not event_path or not Path(event_path).exists():
@@ -95,7 +92,6 @@ def load_request():
 
 
 def validate_spaces(payload):
-
     source_id = str(payload["source_space_id"]).strip()
     target_id = str(payload["target_space_id"]).strip()
 
@@ -105,35 +101,56 @@ def validate_spaces(payload):
     if target_id not in SPACES.values():
         fail("Invalid target Shared Space.")
 
+    if source_id == target_id:
+        fail("Source and Target spaces cannot be the same.")
+
     return source_id, target_id
 
 
-def validate_script(script_id, source_space_id, script_name):
+def get_source_script(script_id, source_space_id, script_name):
+    encoded_id = quote(script_id, safe="")
+
+    print("Validating Qlik Data Preparation Script...")
 
     metadata = qlik_api(
         "GET",
-        f"/api/v1/data-files/{quote(script_id, safe='')}"
+        f"/api/v1/apps/{encoded_id}"
     )
 
-    if metadata.get("folder"):
-        fail("Selected item is a folder, not a script.")
+    attributes = metadata.get("attributes") or metadata
 
-    if str(metadata.get("spaceId", "")) != source_space_id:
+    actual_name = attributes.get("name", "")
+    actual_space = attributes.get("spaceId", "")
+    usage = attributes.get("usage", "")
+
+    if usage != "DATA_PREPARATION":
+        fail(f"Selected resource is not a Data Preparation Script. Usage: {usage}")
+
+    if actual_space != source_space_id:
         fail("Selected script does not belong to source space.")
 
-    actual_name = metadata.get("name", "")
-
-    if not actual_name.lower().endswith(".qvs"):
-        fail("Selected file is not a QVS script.")
-
     if actual_name.casefold() != script_name.casefold():
-        fail("Script name does not match selected file.")
+        fail(
+            f"Script name mismatch. Qlik: {actual_name}, "
+            f"Portal: {script_name}"
+        )
 
-    return actual_name
+    print("Fetching source script content...")
+
+    script_result = qlik_api(
+        "GET",
+        f"/api/v1/apps/{encoded_id}/scripts/current"
+    )
+
+    script_content = script_result.get("script", "")
+
+    if not script_content.strip():
+        fail("Source script content is empty.")
+
+    return actual_name, script_content
 
 
 def create_qlik_app(app_name, target_space_id):
-
     body = {
         "attributes": {
             "name": app_name,
@@ -153,8 +170,7 @@ def create_qlik_app(app_name, target_space_id):
         json=body
     )
 
-    attributes = result.get("attributes", {})
-
+    attributes = result.get("attributes") or {}
     app_id = attributes.get("id") or result.get("id")
 
     if not app_id:
@@ -163,18 +179,11 @@ def create_qlik_app(app_name, target_space_id):
     return app_id
 
 
-def save_script(app_id, script_name):
-
-    # Reference the existing QVS file through the
-    # target Shared Space's DataFiles connection.
-    script = (
-        f"$(Must_Include=lib://DataFiles/{script_name});"
-    )
-
+def save_script(app_id, script_content):
     body = {
-        "script": script,
+        "script": script_content,
         "versionMessage": (
-            "Initial script added through Deployment Portal. "
+            "Script copied from source Data Preparation resource. "
             "Reload not executed."
         )
     }
@@ -187,7 +196,6 @@ def save_script(app_id, script_name):
 
 
 def write_output(name, value):
-
     output_file = os.getenv("GITHUB_OUTPUT")
 
     if output_file:
@@ -196,12 +204,10 @@ def write_output(name, value):
 
 
 def main():
-
     if not TENANT_URL or not ACCESS_TOKEN:
         fail("QLIK_TENANT_URL or QLIK_ACCESS_TOKEN is missing.")
 
     payload = load_request()
-
     source_id, target_id = validate_spaces(payload)
 
     app_name = str(payload["app_name"]).strip()
@@ -211,35 +217,25 @@ def main():
     if len(app_name) > 150:
         fail("Application name is too long.")
 
-    print("Validating selected QVS script...")
-
-    actual_script_name = validate_script(
+    actual_script_name, script_content = get_source_script(
         script_id,
         source_id,
         script_name
     )
 
-    print("Selected script:", actual_script_name)
-
+    print("Source Script:", actual_script_name)
     print("Creating new Qlik Application...")
 
-    app_id = create_qlik_app(
-        app_name,
-        target_id
-    )
+    app_id = create_qlik_app(app_name, target_id)
 
     print("Application created:", app_id)
 
     try:
-        print("Saving script in new Application...")
-
-        save_script(
-            app_id,
-            actual_script_name
-        )
+        print("Saving actual script content in new Application...")
+        save_script(app_id, script_content)
 
     except Exception:
-        print("Script save failed. Cleaning up empty Application.")
+        print("Script save failed. Cleaning up new Application.")
 
         try:
             qlik_api(
@@ -267,10 +263,11 @@ def main():
 
 
 if __name__ == "__main__":
-
     try:
         main()
-
     except Exception as error:
-        print(f"CREATE APPLICATION FAILED: {error}", file=sys.stderr)
+        print(
+            f"CREATE APPLICATION FAILED: {error}",
+            file=sys.stderr
+        )
         sys.exit(1)
