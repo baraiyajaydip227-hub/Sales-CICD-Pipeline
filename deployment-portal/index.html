@@ -630,6 +630,52 @@ button:disabled {
         animation-iteration-count: 1 !important;
     }
 }
+
+/* Main operation selector and Create Application panel */
+.operation-menu {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin: 4px 0 14px;
+}
+.operation-card {
+    min-height: 66px;
+    padding: 12px;
+    border: 1px solid rgba(160,190,190,.23);
+    border-radius: 10px;
+    background: rgba(255,255,255,.045);
+    color: #dffaf7;
+    cursor: pointer;
+    text-align: left;
+    transition: .25s ease;
+}
+.operation-card strong { display:block; font-size:13px; margin-bottom:5px; }
+.operation-card span { color:var(--muted); font-size:10px; }
+.operation-card.active {
+    border-color: var(--teal);
+    background: rgba(0,199,177,.13);
+    box-shadow: 0 0 0 2px rgba(0,199,177,.08);
+}
+.operation-panel { display:none; }
+.operation-panel.active { display:block; }
+.text-input {
+    width:100%; height:40px; padding:0 14px;
+    border:1px solid rgba(160,190,190,.23); border-radius:9px;
+    background:rgba(255,255,255,.055); color:#f5ffff;
+    font-size:12px; outline:none;
+}
+.text-input:focus { border-color:var(--teal); box-shadow:0 0 0 3px rgba(0,199,177,.11); }
+.back-button {
+    width:auto; height:auto; margin:0 0 10px; padding:7px 11px;
+    color:#dffaf7; background:rgba(255,255,255,.07);
+    border:1px solid rgba(160,190,190,.23); box-shadow:none;
+    animation:none; font-size:11px;
+}
+.back-button::before { display:none; }
+@media (max-width:600px) {
+    .operation-menu { grid-template-columns:1fr; }
+}
+
 </style>
 </head>
 
@@ -651,7 +697,65 @@ button:disabled {
 
 <main class="container">
 
-    <h3 class="section-title">Deploy Qlik Application</h3>
+    <h3 class="section-title">Qlik Application Management</h3>
+    <p class="subtitle">Choose an operation to continue.</p>
+
+    <div class="operation-menu" id="operationMenu">
+        <button type="button" class="operation-card" id="createModeBtn">
+            <strong>＋ Create New Application</strong>
+            <span>Build a new Qlik application from a script</span>
+        </button>
+        <button type="button" class="operation-card active" id="mergeModeBtn">
+            <strong>⇄ Merge Application</strong>
+            <span>Open the existing application deployment panel</span>
+        </button>
+    </div>
+
+    <section class="operation-panel" id="createPanel">
+        <button type="button" class="back-button" id="createBackBtn">← Back to options</button>
+        <h3 class="section-title">Create New Application</h3>
+        <p class="subtitle">Select a source Shared Space and script, then choose the target Shared Space.</p>
+
+        <div class="form-group">
+            <label for="createSourceSpace">Source Shared Space</label>
+            <select id="createSourceSpace">
+                <option value="">Select Source Shared Space</option>
+                <option value="6b07e76a3cb3d1a70bf4f769">SBX</option>
+                <option value="6b07e72749b620f2cf60c3fd">DEV</option>
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label for="createScript">Data Model Script</label>
+            <select id="createScript" disabled>
+                <option value="">Select Source Shared Space First</option>
+            </select>
+            <div class="info">Scripts are loaded from the selected space in apps.json.</div>
+        </div>
+
+        <div class="form-group">
+            <label for="createAppName">App Name</label>
+            <input class="text-input" type="text" id="createAppName" placeholder="Enter new Qlik App name" maxlength="150">
+        </div>
+
+        <div class="form-group">
+            <label for="createTargetSpace">Target Shared Space</label>
+            <select id="createTargetSpace">
+                <option value="">Select Target Shared Space</option>
+                <option value="6b07e76a3cb3d1a70bf4f769">SBX</option>
+                <option value="6b07e72749b620f2cf60c3fd">DEV</option>
+            </select>
+            <div class="info">The generated QVF will be created/deployed in this target Shared Space.</div>
+        </div>
+
+        <button type="button" id="createAppBtn" disabled>CREATE APP</button>
+        <div id="createStatus" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="operation-panel active" id="mergePanel">
+    <p class="subtitle">
+        Select source space, application and target environment.
+    </p>
 
     <p class="subtitle">
         Select source space, application and target environment.
@@ -794,6 +898,7 @@ button:disabled {
     <div id="status">Loading Qlik Applications...</div>
 
     <div class="footer">SECURE APPLICATION DEPLOYMENT</div>
+    </section>
 
 </main>
 
@@ -1102,6 +1207,130 @@ function runDeployment() {
 }
 
 deployBtn.addEventListener("click", runDeployment);
+
+
+/* Main panel navigation: existing Merge panel is preserved */
+const createModeBtn = document.getElementById("createModeBtn");
+const mergeModeBtn = document.getElementById("mergeModeBtn");
+const createPanel = document.getElementById("createPanel");
+const mergePanel = document.getElementById("mergePanel");
+const createSourceSpace = document.getElementById("createSourceSpace");
+const createScript = document.getElementById("createScript");
+const createAppName = document.getElementById("createAppName");
+const createTargetSpace = document.getElementById("createTargetSpace");
+const createAppBtn = document.getElementById("createAppBtn");
+const createStatus = document.getElementById("createStatus");
+
+function showPanel(mode) {
+    const isCreate = mode === "CREATE";
+    createPanel.classList.toggle("active", isCreate);
+    mergePanel.classList.toggle("active", !isCreate);
+    createModeBtn.classList.toggle("active", isCreate);
+    mergeModeBtn.classList.toggle("active", !isCreate);
+    status.textContent = isCreate ? "Create New Application selected." : "Merge Application selected.";
+}
+
+createModeBtn.addEventListener("click", () => showPanel("CREATE"));
+mergeModeBtn.addEventListener("click", () => showPanel("MERGE"));
+document.getElementById("createBackBtn").addEventListener("click", () => showPanel("MERGE"));
+
+function loadCreateScripts() {
+    createScript.innerHTML = '<option value="">Loading scripts...</option>';
+    createScript.disabled = true;
+    createStatus.textContent = "";
+
+    if (!createSourceSpace.value) {
+        createScript.innerHTML = '<option value="">Select Source Shared Space First</option>';
+        updateCreateButton();
+        return;
+    }
+    if (!appsData || !appsData.spaces) {
+        createScript.innerHTML = '<option value="">Script data unavailable</option>';
+        createStatus.textContent = "ERROR: apps.json data is unavailable.";
+        updateCreateButton();
+        return;
+    }
+
+    const selectedSpace = Object.values(appsData.spaces)
+        .find(space => space.spaceId === createSourceSpace.value);
+
+    const scripts = selectedSpace && Array.isArray(selectedSpace.scripts)
+        ? selectedSpace.scripts : [];
+
+    createScript.innerHTML = '<option value="">Select Data Model Script</option>';
+    scripts.forEach(script => {
+        const option = document.createElement("option");
+        option.value = script.id;
+        option.textContent = script.name;
+        createScript.appendChild(option);
+    });
+
+    createScript.disabled = scripts.length === 0;
+    if (scripts.length === 0) {
+        createScript.innerHTML = '<option value="">No Scripts Found</option>';
+        createStatus.textContent =
+            "No scripts found for this space. Ensure apps.json contains its scripts list.";
+    } else {
+        createStatus.textContent = scripts.length + " script(s) loaded.";
+    }
+    updateCreateButton();
+}
+
+function updateCreateButton() {
+    const sameSpace = createSourceSpace.value &&
+                      createSourceSpace.value === createTargetSpace.value;
+    createAppBtn.disabled = !createSourceSpace.value ||
+        !createScript.value ||
+        !createAppName.value.trim() ||
+        !createTargetSpace.value ||
+        sameSpace;
+    if (sameSpace) {
+        createStatus.textContent = "ERROR: Source and Target Shared Spaces cannot be the same.";
+    }
+}
+
+createSourceSpace.addEventListener("change", loadCreateScripts);
+createScript.addEventListener("change", updateCreateButton);
+createAppName.addEventListener("input", updateCreateButton);
+createTargetSpace.addEventListener("change", updateCreateButton);
+
+/*
+ * This creates a GitHub issue request for the NEW create-app workflow.
+ * A separate GitHub Actions workflow must listen for [PORTAL CREATE],
+ * build the QVF from the selected QVS, and deploy it to target_space_id.
+ */
+function requestCreateApplication() {
+    const selectedScript = createScript.options[createScript.selectedIndex];
+
+    if (!createSourceSpace.value || !selectedScript || !selectedScript.value ||
+        !createAppName.value.trim() || !createTargetSpace.value) {
+        createStatus.textContent = "Please complete all fields.";
+        return;
+    }
+    if (createSourceSpace.value === createTargetSpace.value) {
+        createStatus.textContent = "ERROR: Source and Target Shared Spaces cannot be the same.";
+        return;
+    }
+
+    const requestData = {
+        operation: "CREATE_APP",
+        source_space_id: createSourceSpace.value,
+        script_id: selectedScript.value,
+        script_name: selectedScript.textContent,
+        app_name: createAppName.value.trim(),
+        target_space_id: createTargetSpace.value
+    };
+
+    const title = "[PORTAL CREATE] " + createAppName.value.trim();
+    const issueUrl = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/issues/new`
+        + "?title=" + encodeURIComponent(title)
+        + "&body=" + encodeURIComponent(JSON.stringify(requestData, null, 2));
+
+    createStatus.textContent = "Opening GitHub create-application request...";
+    window.location.href = issueUrl;
+}
+
+createAppBtn.addEventListener("click", requestCreateApplication);
 
 /* Initial load */
 
