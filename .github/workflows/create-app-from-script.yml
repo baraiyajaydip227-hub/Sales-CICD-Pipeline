@@ -1,0 +1,45 @@
+
+name: Qlik Create Application from Script
+
+on:
+  issues:
+    types:
+      - opened
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  create-application:
+    if: startsWith(github.event.issue.title, '[PORTAL CREATE]')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests
+
+      - name: Create Qlik Application
+        id: create_app
+        env:
+          QLIK_TENANT_URL: ${{ secrets.QLIK_TENANT_URL }}
+          QLIK_ACCESS_TOKEN: ${{ secrets.QLIK_API_KEY }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          GITHUB_OUTPUT: ${{ github.output }}
+        run: |
+          python .github/generator/create_app_from_script.py
+
+      - name: Display Result
+        if: success()
+        run: |
+          echo "Qlik Application Created Successfully"
