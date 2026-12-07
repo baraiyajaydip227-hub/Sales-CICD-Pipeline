@@ -656,6 +656,7 @@ button:disabled {
     background: rgba(0,199,177,.13);
     box-shadow: 0 0 0 2px rgba(0,199,177,.08);
 }
+.operation-menu.hidden { display:none; }
 .operation-panel { display:none; }
 .operation-panel.active { display:block; }
 .text-input {
@@ -753,6 +754,7 @@ button:disabled {
     </section>
 
     <section class="operation-panel active" id="mergePanel">
+        <button type="button" class="back-button" id="mergeBackBtn">← Back to options</button>
     <p class="subtitle">
         Select source space, application and target environment.
     </p>
@@ -1221,18 +1223,33 @@ const createTargetSpace = document.getElementById("createTargetSpace");
 const createAppBtn = document.getElementById("createAppBtn");
 const createStatus = document.getElementById("createStatus");
 
+const operationMenu = document.getElementById("operationMenu");
+const mergeBackBtn = document.getElementById("mergeBackBtn");
+
 function showPanel(mode) {
+    const isMenu = mode === "MENU";
     const isCreate = mode === "CREATE";
+    const isMerge = mode === "MERGE";
+
+    operationMenu.classList.toggle("hidden", !isMenu);
     createPanel.classList.toggle("active", isCreate);
-    mergePanel.classList.toggle("active", !isCreate);
+    mergePanel.classList.toggle("active", isMerge);
     createModeBtn.classList.toggle("active", isCreate);
-    mergeModeBtn.classList.toggle("active", !isCreate);
-    status.textContent = isCreate ? "Create New Application selected." : "Merge Application selected.";
+    mergeModeBtn.classList.toggle("active", isMerge);
+
+    if (isMenu) {
+        status.textContent = "Choose an operation to continue.";
+    } else {
+        status.textContent = isCreate
+            ? "Create New Application selected."
+            : "Merge Application selected.";
+    }
 }
 
 createModeBtn.addEventListener("click", () => showPanel("CREATE"));
 mergeModeBtn.addEventListener("click", () => showPanel("MERGE"));
-document.getElementById("createBackBtn").addEventListener("click", () => showPanel("MERGE"));
+document.getElementById("createBackBtn").addEventListener("click", () => showPanel("MENU"));
+mergeBackBtn.addEventListener("click", () => showPanel("MENU"));
 
 function loadCreateScripts() {
     createScript.innerHTML = '<option value="">Loading scripts...</option>';
