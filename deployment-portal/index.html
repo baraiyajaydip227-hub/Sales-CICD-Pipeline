@@ -953,8 +953,7 @@ let appsData = null;
 function updateFlow() {
     const hasSource = !!sourceSpace.value;
     const hasApp = !!appName.value;
-    const hasTarget = !!targetSpace.value &&
-                      targetSpace.value !== sourceSpace.value;
+    const hasTarget = !!targetSpace.value;
 
     const stages = [
         document.getElementById("stageGithub"),
@@ -1134,15 +1133,7 @@ appName.addEventListener("change", function() {
 /* Target selection */
 
 targetSpace.addEventListener("change", function() {
-    if (
-        sourceSpace.value &&
-        sourceSpace.value === targetSpace.value
-    ) {
-        status.textContent =
-            "ERROR: Source and Target Spaces cannot be the same.";
-    } else {
-        status.textContent = "Target Space selected.";
-    }
+    status.textContent = "Target Space selected.";
 
     updateDeploymentButton();
     updateFlow();
@@ -1155,11 +1146,8 @@ function updateDeploymentButton() {
     const target = targetSpace.value;
     const app = appName.value;
 
-    const sameSpace =
-        source !== "" && source === target;
-
     deployBtn.disabled =
-        !source || !target || !app || sameSpace;
+        !source || !target || !app;
 }
 
 /* Existing GitHub Issue deployment flow */
@@ -1176,12 +1164,6 @@ function runDeployment() {
     ) {
         status.textContent =
             "Please complete all selections.";
-        return;
-    }
-
-    if (sourceSpace.value === targetSpace.value) {
-        status.textContent =
-            "ERROR: Source and Target Spaces cannot be the same.";
         return;
     }
 
@@ -1279,30 +1261,12 @@ function setCreateStatus(message, isError) {
     createStatus.classList.toggle("error", !!isError);
 }
 
-function isCreateSameSpace() {
-    return false;
-}
-
 function updateCreateButton() {
     createAppBtn.disabled =
         !createSourceSpace.value ||
         !createScript.value ||
         !createAppName.value.trim() ||
-        !createTargetSpace.value ||
-        isCreateSameSpace();
-}
-
-/* Shows / clears the same-space error without wiping other messages */
-function refreshCreateValidation() {
-    if (isCreateSameSpace()) {
-        setCreateStatus(
-            "ERROR: Source and Target Shared Spaces cannot be the same.",
-            true
-        );
-    } else if (createStatus.classList.contains("error")) {
-        setCreateStatus("");
-    }
-    updateCreateButton();
+        !createTargetSpace.value;
 }
 
 async function loadCreateScripts() {
@@ -1313,7 +1277,7 @@ async function loadCreateScripts() {
         createScript.innerHTML =
             '<option value="">Select Source Shared Space First</option>';
         setCreateStatus("");
-        refreshCreateValidation();
+        updateCreateButton();
         return;
     }
 
@@ -1362,14 +1326,13 @@ async function loadCreateScripts() {
         setCreateStatus(scripts.length + " script(s) loaded.");
     }
 
-    refreshCreateValidation();
+    updateCreateButton();
 }
 
 createSourceSpace.addEventListener("change", loadCreateScripts);
-createSourceSpace.addEventListener("change", refreshCreateValidation);
 createScript.addEventListener("change", updateCreateButton);
 createAppName.addEventListener("input", updateCreateButton);
-createTargetSpace.addEventListener("change", refreshCreateValidation);
+createTargetSpace.addEventListener("change", updateCreateButton);
 
 /*
  * Creates a GitHub issue request for the create-app workflow.
