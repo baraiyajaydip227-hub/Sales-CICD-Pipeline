@@ -1281,16 +1281,13 @@ function loadCreateScripts() {
 }
 
 function updateCreateButton() {
-    const sameSpace = createSourceSpace.value &&
-                      createSourceSpace.value === createTargetSpace.value;
-    createAppBtn.disabled = !createSourceSpace.value ||
+    createAppBtn.disabled =
+        !createSourceSpace.value ||
         !createScript.value ||
         !createAppName.value.trim() ||
-        !createTargetSpace.value ||
-        sameSpace;
-    if (sameSpace) {
-        createStatus.textContent = "ERROR: Source and Target Shared Spaces cannot be the same.";
-    }
+        !createTargetSpace.value;
+
+    createStatus.textContent = "";
 }
 
 createSourceSpace.addEventListener("change", loadCreateScripts);
@@ -1309,10 +1306,6 @@ function requestCreateApplication() {
     if (!createSourceSpace.value || !selectedScript || !selectedScript.value ||
         !createAppName.value.trim() || !createTargetSpace.value) {
         createStatus.textContent = "Please complete all fields.";
-        return;
-    }
-    if (createSourceSpace.value === createTargetSpace.value) {
-        createStatus.textContent = "ERROR: Source and Target Shared Spaces cannot be the same.";
         return;
     }
 
