@@ -101,9 +101,6 @@ def validate_spaces(payload):
     if target_id not in SPACES.values():
         fail("Invalid target Shared Space.")
 
-    if source_id == target_id:
-        fail("Source and Target spaces cannot be the same.")
-
     return source_id, target_id
 
 
