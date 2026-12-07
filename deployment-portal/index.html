@@ -656,7 +656,6 @@ button:disabled {
     background: rgba(0,199,177,.13);
     box-shadow: 0 0 0 2px rgba(0,199,177,.08);
 }
-.operation-menu.hidden { display:none; }
 .operation-panel { display:none; }
 .operation-panel.active { display:block; }
 .text-input {
@@ -713,7 +712,6 @@ button:disabled {
     </div>
 
     <section class="operation-panel" id="createPanel">
-        <button type="button" class="back-button" id="createBackBtn">← Back to options</button>
         <h3 class="section-title">Create New Application</h3>
         <p class="subtitle">Select a source Shared Space and script, then choose the target Shared Space.</p>
 
@@ -754,7 +752,6 @@ button:disabled {
     </section>
 
     <section class="operation-panel active" id="mergePanel">
-        <button type="button" class="back-button" id="mergeBackBtn">← Back to options</button>
     <p class="subtitle">
         Select source space, application and target environment.
     </p>
@@ -1223,15 +1220,13 @@ const createTargetSpace = document.getElementById("createTargetSpace");
 const createAppBtn = document.getElementById("createAppBtn");
 const createStatus = document.getElementById("createStatus");
 
-const operationMenu = document.getElementById("operationMenu");
-const mergeBackBtn = document.getElementById("mergeBackBtn");
 
 function showPanel(mode) {
     const isMenu = mode === "MENU";
     const isCreate = mode === "CREATE";
     const isMerge = mode === "MERGE";
 
-    operationMenu.classList.toggle("hidden", !isMenu);
+    // Keep both operation buttons visible; only switch the panel below them.
     createPanel.classList.toggle("active", isCreate);
     mergePanel.classList.toggle("active", isMerge);
     createModeBtn.classList.toggle("active", isCreate);
@@ -1248,8 +1243,6 @@ function showPanel(mode) {
 
 createModeBtn.addEventListener("click", () => showPanel("CREATE"));
 mergeModeBtn.addEventListener("click", () => showPanel("MERGE"));
-document.getElementById("createBackBtn").addEventListener("click", () => showPanel("MENU"));
-mergeBackBtn.addEventListener("click", () => showPanel("MENU"));
 
 function loadCreateScripts() {
     createScript.innerHTML = '<option value="">Loading scripts...</option>';
