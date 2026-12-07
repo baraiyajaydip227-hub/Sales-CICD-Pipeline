@@ -753,7 +753,7 @@ button:disabled {
                 <option value="6b07e76a3cb3d1a70bf4f769">SBX</option>
                 <option value="6b07e72749b620f2cf60c3fd">DEV</option>
             </select>
-            <div class="info">The new app will be created in this target Shared Space. Source and Target cannot be the same.</div>
+            <div class="info">The new app will be created in the selected target Shared Space.</div>
         </div>
 
         <button type="button" id="createAppBtn" disabled>CREATE APP</button>
@@ -1280,8 +1280,7 @@ function setCreateStatus(message, isError) {
 }
 
 function isCreateSameSpace() {
-    return !!createSourceSpace.value &&
-           createSourceSpace.value === createTargetSpace.value;
+    return false;
 }
 
 function updateCreateButton() {
@@ -1385,14 +1384,6 @@ function requestCreateApplication() {
     if (!createSourceSpace.value || !selectedScript || !selectedScript.value ||
         !newAppName || !createTargetSpace.value) {
         setCreateStatus("Please complete all fields.", true);
-        return;
-    }
-
-    if (createSourceSpace.value === createTargetSpace.value) {
-        setCreateStatus(
-            "ERROR: Source and Target Shared Spaces cannot be the same.",
-            true
-        );
         return;
     }
 
