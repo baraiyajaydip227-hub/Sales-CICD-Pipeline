@@ -104,7 +104,7 @@ def validate_spaces(payload):
     return source_id, target_id
 
 
-def get_source_script(script_id, source_space_id, script_name):
+def validate_source_script(script_id, source_space_id, script_name):
     encoded_id = quote(script_id, safe="")
 
     print("Validating Qlik Data Preparation Script...")
@@ -121,7 +121,10 @@ def get_source_script(script_id, source_space_id, script_name):
     usage = attributes.get("usage", "")
 
     if usage != "DATA_PREPARATION":
-        fail(f"Selected resource is not a Data Preparation Script. Usage: {usage}")
+        fail(
+            f"Selected resource is not a Data Preparation Script. "
+            f"Usage: {usage}"
+        )
 
     if actual_space != source_space_id:
         fail("Selected script does not belong to source space.")
@@ -132,19 +135,9 @@ def get_source_script(script_id, source_space_id, script_name):
             f"Portal: {script_name}"
         )
 
-    print("Fetching source script content...")
+    print("Source Script Validated:", actual_name)
 
-    script_result = qlik_api(
-        "GET",
-        f"/api/v1/apps/{encoded_id}/scripts/current"
-    )
-
-    script_content = script_result.get("script", "")
-
-    if not script_content.strip():
-        fail("Source script content is empty.")
-
-    return actual_name, script_content
+    return actual_name
 
 
 def create_qlik_app(app_name, target_space_id):
@@ -156,6 +149,7 @@ def create_qlik_app(app_name, target_space_id):
             "locale": "en-US",
             "description": (
                 "Created through Qlik Deployment Portal. "
+                "Script included by Script ID. "
                 "Automatic reload disabled."
             )
         }
@@ -176,11 +170,16 @@ def create_qlik_app(app_name, target_space_id):
     return app_id
 
 
-def save_script(app_id, script_content):
+def save_script_reference(app_id, script_id):
+    # Include the source Data Preparation Script by its Qlik Script ID.
+    script_content = (
+        f"$(Must_Include=[script://{script_id}]);"
+    )
+
     body = {
         "script": script_content,
         "versionMessage": (
-            "Script copied from source Data Preparation resource. "
+            f"Included source Data Preparation Script by ID: {script_id}. "
             "Reload not executed."
         )
     }
@@ -190,6 +189,8 @@ def save_script(app_id, script_content):
         f"/api/v1/apps/{quote(app_id, safe='')}/scripts",
         json=body
     )
+
+    print("Script ID reference saved:", script_id)
 
 
 def write_output(name, value):
@@ -214,7 +215,10 @@ def main():
     if len(app_name) > 150:
         fail("Application name is too long.")
 
-    actual_script_name, script_content = get_source_script(
+    if source_id == target_id:
+        fail("Source and Target Shared Spaces cannot be the same.")
+
+    actual_script_name = validate_source_script(
         script_id,
         source_id,
         script_name
@@ -228,11 +232,11 @@ def main():
     print("Application created:", app_id)
 
     try:
-        print("Saving actual script content in new Application...")
-        save_script(app_id, script_content)
+        print("Saving Script ID Include reference...")
+        save_script_reference(app_id, script_id)
 
     except Exception:
-        print("Script save failed. Cleaning up new Application.")
+        print("Script reference save failed. Cleaning up new Application.")
 
         try:
             qlik_api(
@@ -250,7 +254,7 @@ def main():
     print("Application ID:", app_id)
     print("Source Space:", source_id)
     print("Target Space:", target_id)
-    print("Script Saved: YES")
+    print("Script Reference: ID")
     print("Automatic Reload: NO")
     print("--------------------------------")
 
